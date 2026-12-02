@@ -396,7 +396,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             return m.clone();
         }
         let mut mask = vec![true; count];
-        if let Some((mut body, _)) = self.declar(n).and_then(|d| d.unfoldable()) {
+        // A Nat primitive reduces natively from all its arguments, not through its body.
+        if n.nat_red().is_none()
+            && let Some((mut body, _)) = self.declar(n).and_then(|d| d.unfoldable())
+        {
             let mut consumed = 0;
             while consumed < count
                 && let Expr::Lam { body: next, .. } = *body
