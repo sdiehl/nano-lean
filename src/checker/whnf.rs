@@ -430,19 +430,22 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let z = self.ctx.zero();
         let l0 = self.ctx.levels(&[z]);
         let ch = self.konst0(self.names.char)?;
-        let of_nat = self.konst0(self.names.char_of_nat)?;
         let (Some(nil), Some(cons)) = (self.names.list_nil, self.names.list_cons) else {
             reject!(self, "missing builtin constant")
         };
         let nil = self.ctx.konst(nil, l0);
         let cons = self.ctx.konst(cons, l0);
         let mut out = self.ctx.app(nil, ch);
-        let cons = self.ctx.app(cons, ch);
-        for c in s.s.chars().rev() {
-            let n = self.ctx.nat_lit(BigUint::from(c as u32));
-            let x = self.ctx.app(of_nat, n);
-            let y = self.ctx.app(cons, x);
-            out = self.ctx.app(y, out);
+        // Only characters mention `Char.ofNat`, so `""` does not need it, as in Lean.
+        if !s.s.is_empty() {
+            let of_nat = self.konst0(self.names.char_of_nat)?;
+            let cons = self.ctx.app(cons, ch);
+            for c in s.s.chars().rev() {
+                let n = self.ctx.nat_lit(BigUint::from(c as u32));
+                let x = self.ctx.app(of_nat, n);
+                let y = self.ctx.app(cons, x);
+                out = self.ctx.app(y, out);
+            }
         }
         let f = self.konst0(self.names.string_of_list)?;
         Ok(self.ctx.app(f, out))

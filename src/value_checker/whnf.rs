@@ -450,17 +450,20 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let z = self.ctx.zero();
         let l0 = self.ctx.levels(&[z]);
         let ch = self.konst0(self.names.char)?;
-        let of_nat = self.konst0(self.names.char_of_nat)?;
         let (Some(nil), Some(cons)) = (self.names.list_nil, self.names.list_cons) else {
             reject!(self, "missing builtin constant")
         };
         let nil = self.mk(K::Neu(Head::Const(nil, l0), &[]), false);
         let cons = self.mk(K::Neu(Head::Const(cons, l0), &[]), false);
         let mut out = self.apply(nil, &[ch])?;
-        for c in s.chars().rev() {
-            let n = self.nat(BigUint::from(c as u32));
-            let x = self.apply(of_nat, &[n])?;
-            out = self.apply(cons, &[ch, x, out])?;
+        // Only characters mention `Char.ofNat`, so `""` does not need it, as in Lean.
+        if !s.is_empty() {
+            let of_nat = self.konst0(self.names.char_of_nat)?;
+            for c in s.chars().rev() {
+                let n = self.nat(BigUint::from(c as u32));
+                let x = self.apply(of_nat, &[n])?;
+                out = self.apply(cons, &[ch, x, out])?;
+            }
         }
         let f = self.konst0(self.names.string_of_list)?;
         self.apply(f, &[out])
