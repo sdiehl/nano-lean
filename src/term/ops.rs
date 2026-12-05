@@ -1,5 +1,5 @@
 use super::ctx::Ctx;
-use super::decl::Declar;
+use super::decl::{Declar, Inductive};
 use super::expr::Expr;
 use super::level::Level;
 use super::ptr::{ExprPtr, LevelPtr, LevelsPtr};
@@ -443,6 +443,23 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
 
     pub fn declar_type(&mut self, d: &Declar<'t>, levels: LevelsPtr<'t>) -> ExprPtr<'t> {
         self.subst_expr_levels(d.ty(), d.uparams(), levels)
+    }
+
+    /// Whether an index-free inductive lands in Prop at these levels, or cannot be told not to.
+    pub fn in_prop(&mut self, i: &Inductive<'t>, levels: LevelsPtr<'t>) -> bool {
+        let mut t = i.info.ty;
+        while let Expr::Pi { body, .. } = *t {
+            t = body;
+        }
+        let Expr::Sort { level, .. } = *t else {
+            return true;
+        };
+        if matches!(*level, Level::Succ(..)) {
+            return false;
+        }
+        let l = self.subst_level(level, i.info.uparams, levels);
+        let z = self.zero();
+        self.try_leq(l, z) != Some(false)
     }
 }
 

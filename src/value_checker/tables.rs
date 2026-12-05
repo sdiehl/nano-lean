@@ -8,7 +8,7 @@ use rustc_hash::FxBuildHasher;
 use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::mem::{replace, swap, take, transmute};
+use std::mem::{MaybeUninit, replace, swap, take, transmute};
 use std::num::NonZeroUsize;
 use std::ops::{Deref, Index, IndexMut};
 use std::ptr;
@@ -268,7 +268,9 @@ impl Tables<'_> {
         } else if !neus.is_empty() {
             neus.clear();
         }
-        // SAFETY: the exhaustive destructure above empties every table, so no `'t` reference survives.
+        // SAFETY: the exhaustive destructure above empties every table. A lossy table may keep
+        // its slots, which are uninitialized bytes until stamped again, so no `'t` reference
+        // survives.
         Spare(unsafe { transmute::<Tables<'_>, Tables<'static>>(self) })
     }
 }
@@ -470,12 +472,13 @@ impl<K: Copy + Eq + Hash, V> Logged<K, V> {
 }
 
 /// Direct mapped and bounded: a colliding insert evicts, so a long evaluation keeps recent
-/// results instead of growing a table of entries that are mostly never read again. Slots
-/// stamped with an older epoch are empty, so emptying a large table writes nothing. `BITS` caps
+/// results instead of growing a table of entries that are mostly never read again. Only a slot
+/// stamped with the current epoch is initialized, so emptying a large table writes nothing and
+/// leaves no value behind. `BITS` caps
 /// the slot count, or `cap_tables` below it, kept small since the tables persist across
 /// declarations and a large one misses the cache on every probe.
 pub(super) struct Lossy<K, V, const BITS: u32> {
-    slots: Vec<(u32, Option<(K, V)>)>,
+    slots: Vec<(u32, MaybeUninit<(K, V)>)>,
     live: usize,
     grow_at: usize,
     epoch: u32,
@@ -492,7 +495,7 @@ impl<K, V, const BITS: u32> Default for Lossy<K, V, BITS> {
     }
 }
 
-const _: () = assert!(size_of::<(u32, Option<((NonZeroUsize, usize), Env<'_>)>)>() == 32);
+const _: () = assert!(size_of::<(u32, MaybeUninit<((NonZeroUsize, usize), Env<'_>)>)>() == 32);
 
 const LOSSY_MIN: usize = 1 << 10;
 const LOSSY_KEEP: usize = 1 << 16;
@@ -522,10 +525,13 @@ impl<K: Copy + Eq + Hash, V: Copy, const BITS: u32> Lossy<K, V, BITS> {
         if self.slots.is_empty() {
             return None;
         }
-        match &self.slots[self.slot(h)] {
-            (e, Some((x, v))) if *e == self.epoch && x.borrow() == q => Some(v),
-            _ => None,
+        let (e, kv) = &self.slots[self.slot(h)];
+        if *e != self.epoch {
+            return None;
         }
+        // SAFETY: the slot carries the current epoch, which only an insert stamps.
+        let (x, v) = unsafe { kv.assume_init_ref() };
+        (x.borrow() == q).then_some(v)
     }
 
     #[inline]
@@ -549,7 +555,7 @@ impl<K: Copy + Eq + Hash, V: Copy, const BITS: u32> Lossy<K, V, BITS> {
         let i = self.slot(h);
         let s = &mut self.slots[i];
         self.live += usize::from(s.0 != self.epoch);
-        *s = (self.epoch, Some((k, v)));
+        *s = (self.epoch, MaybeUninit::new((k, v)));
     }
 
     pub(super) fn insert(&mut self, k: K, v: V) {
@@ -559,15 +565,20 @@ impl<K: Copy + Eq + Hash, V: Copy, const BITS: u32> Lossy<K, V, BITS> {
     #[cold]
     fn grow(&mut self) {
         let n = (self.slots.len() * 2).max(LOSSY_MIN);
-        let old = replace(&mut self.slots, vec![(self.epoch.wrapping_sub(1), None); n]);
+        let old = replace(
+            &mut self.slots,
+            vec![(self.epoch.wrapping_sub(1), MaybeUninit::uninit()); n],
+        );
         self.live = 0;
         let bits = BITS.min(TABLE_BITS.load(Relaxed));
         self.grow_at = if n < 1 << bits { n / 4 * 3 } else { usize::MAX };
         for (e, kv) in old {
-            if let (true, Some((k, v))) = (e == self.epoch, kv) {
+            if e == self.epoch {
+                // SAFETY: as in `find`.
+                let k = unsafe { kv.assume_init_ref() }.0;
                 let i = self.slot(fx(&k));
                 self.live += usize::from(self.slots[i].0 != self.epoch);
-                self.slots[i] = (self.epoch, Some((k, v)));
+                self.slots[i] = (e, kv);
             }
         }
     }
@@ -579,7 +590,7 @@ impl<K: Copy + Eq + Hash, V: Copy, const BITS: u32> Lossy<K, V, BITS> {
         } else if self.live != 0 {
             self.epoch = self.epoch.wrapping_add(1);
             if self.epoch == 0 {
-                self.slots.fill((u32::MAX, None));
+                self.slots.iter_mut().for_each(|s| s.0 = u32::MAX);
             }
         }
         self.live = 0;
@@ -774,7 +785,7 @@ impl<K, V, const BITS: u32> Footprint for Lossy<K, V, BITS> {
     fn footprint(&self) -> (usize, usize) {
         (
             self.live,
-            self.slots.capacity() * size_of::<(u32, Option<(K, V)>)>(),
+            self.slots.capacity() * size_of::<(u32, MaybeUninit<(K, V)>)>(),
         )
     }
 }

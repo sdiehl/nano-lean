@@ -9,6 +9,7 @@ use super::{R, Stop, Vc, stat};
 use crate::checker::env::Decls;
 use crate::term::decl::{Declar, Recursor};
 use crate::term::expr::Expr;
+use crate::term::outcome::Failure;
 use crate::term::ptr::{ExprPtr, LevelsPtr};
 use num_traits::Zero;
 use smallvec::SmallVec;
@@ -72,6 +73,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let root = match r {
             Ok(root) if !matches!(self.t.derived.nodes[root as usize], Node::Leaf(None)) => root,
             _ => {
+                // The explored calls are hypothetical, so only their rejections are discarded.
+                if matches!(self.fail, Some(Failure::Declined(_) | Failure::Internal(_))) {
+                    return Err(Stop);
+                }
                 self.fail = None;
                 self.t.derived.nodes.truncate(nodes);
                 self.t.derived.branches.truncate(branches);

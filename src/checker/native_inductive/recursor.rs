@@ -234,7 +234,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         r.map_err(|f| self.failed(f))
     }
 
-    /// Acceptance needs both cores, so a value-core rejection the term core overturns is internal.
+    /// The term core types every inductive and constructor itself, and the value core has to agree.
     #[cold]
     pub(super) fn disagree(&mut self) -> Stop {
         self.failed(Failure::Internal(

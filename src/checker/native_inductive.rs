@@ -156,8 +156,6 @@ struct Premises<'t> {
 struct Ctors<'t> {
     result_level: LevelPtr<'t>,
     zero: bool,
-    /// Whether the term core still has to bound the field universes.
-    bound: bool,
     recursive: bool,
     reflexive: bool,
     nested: Vec<Nested<'t>>,
@@ -544,9 +542,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                     && t.all == &fam.names[..],
                 "inconsistent mutual inductive parameters"
             );
-            if !types_wf {
-                self.sort_of(t.info.ty)?;
-            }
+            self.sort_of(t.info.ty)?;
             let rest = if i == 0 {
                 self.open_params(t.info.ty, np, &mut fam.params)?
             } else {
@@ -607,7 +603,6 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let mut cs = Ctors {
             result_level,
             zero,
-            bound: true,
             recursive: false,
             reflexive: false,
             nested: Vec::new(),
@@ -628,16 +623,13 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                             && c.num_params == np,
                         "incorrect constructor metadata"
                     );
-                    if !ctors_wf {
-                        self.sort_of(c.info.ty)?;
-                    }
+                    self.sort_of(c.info.ty)?;
                     let mut rest = self.consume_params(c.info.ty, &fam.params)?;
                     if expand {
                         rest = self.expand(fam, &mut cs, rest)?;
                     }
                     let k = self.ctx.konst(name, ups);
                     let head = self.ctx.apps(k, &fam.params);
-                    cs.bound = !(ctors_wf && bounded[ci]);
                     let s = self.shape(fam, &mut cs, rest, name, head, owner)?;
                     ensure!(
                         self,
@@ -666,7 +658,6 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                     let rest = self.expand(fam, &mut cs, rest)?;
                     let k = self.ctx.konst(name, levels);
                     let head = self.ctx.apps(k, &ds);
-                    cs.bound = true;
                     let s = self.shape(fam, &mut cs, rest, name, head, owner)?;
                     ensure!(
                         self,
@@ -710,7 +701,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let (fields, ret) = self.telescope(rest)?;
         for &x in &fields {
             let ty = local_ty(x);
-            if cs.bound && !cs.zero {
+            if !cs.zero {
                 let l = self.level_of(ty)?;
                 ensure!(
                     self,

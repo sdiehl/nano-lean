@@ -349,6 +349,9 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             return None;
         }
         let ls = self.ctx.levels(&levels[1..]);
+        if self.ctx.in_prop(&i, ls) {
+            return None;
+        }
         let k = self.ctx.konst(c.info.name, ls);
         let mut r = self.ctx.apps(k, &args[..usize::from(i.num_params)]);
         for f in 0..c.num_fields {

@@ -355,11 +355,14 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         if ls.len() != i.info.uparams.len() + 1 {
             return Ok(None);
         }
+        let cls = self.ctx.levels(&ls[1..]);
+        if self.ctx.in_prop(&i, cls) {
+            return Ok(None);
+        }
         let mut all = SmallVec::<[V<'t>; 16]>::from_slice(&args[..usize::from(i.num_params)]);
         for f in 0..c.num_fields {
             all.push(self.proj(i.info.name, f, major));
         }
-        let cls = self.ctx.levels(&ls[1..]);
         let k = self.mk(K::Neu(Head::Const(c.info.name, cls), &[]), false);
         Ok(Some(self.apply(k, &all)?))
     }
