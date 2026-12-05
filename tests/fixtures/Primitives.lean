@@ -10,7 +10,7 @@ theorem literalRec : Nat.rec (motive := fun _ => Nat) 7 (fun _ acc => Nat.succ a
 
 def relation (a b : Nat) : Prop := a = b
 
-def lifted : Nat := Quot.lift (fun x : Nat => x) (fun _ _ h => h) (Quot.mk relation 37)
+def lifted : Nat := Quot.lift (fun x : Nat => x) (fun _ _ h => h) ((fun q : Quot relation => q) (Quot.mk relation 37))
 
 theorem liftReduction : lifted = 37 := rfl
 

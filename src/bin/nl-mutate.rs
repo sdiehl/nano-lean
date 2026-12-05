@@ -77,7 +77,7 @@ impl Oracle {
         let policy = matches!(
             op,
             Operator::Unsafe | Operator::InductiveCount | Operator::InductiveFlag
-        );
+        ) || quot_blind(lines);
         let accepted = all.iter().any(|(_, v)| v.accepted());
         match self.run(lines) {
             Some(true) => (!policy && all.iter().any(|(_, v)| v.rejected())).then_some(DISAGREES),
@@ -85,6 +85,16 @@ impl Oracle {
             None => accepted.then_some(NO_VERDICT),
         }
     }
+}
+
+/// Lean adds `Quot.mk`, `Quot.lift` and `Quot.ind` along with `Quot`, and the oracle drops their
+/// entries unread, so it cannot reject an export that declares `Quot` and garbles one of them.
+fn quot_blind(lines: &[Value]) -> bool {
+    let kinds = |k: &[&str]| {
+        let kind = |l: &Value| l["quot"]["kind"].as_str().is_some_and(|s| k.contains(&s));
+        lines.iter().filter(|l| kind(l)).count()
+    };
+    kinds(&["type"]) == 1 && kinds(&["ctor", "lift", "ind"]) != 3
 }
 
 const DISAGREES: &str = "the oracle disagrees";

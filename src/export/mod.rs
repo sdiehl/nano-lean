@@ -259,9 +259,9 @@ mod tests {
     #[test]
     fn primitive_prepass_handles_literals_and_quotient_signature_roots() {
         let input = include_str!("../../tests/fixtures/primitives.ndjson");
-        let input = format!("{input}{{\"ie\":460,\"strVal\":\"水🦀\"}}\n");
+        let input = format!("{input}{{\"ie\":465,\"strVal\":\"水🦀\"}}\n");
         let counts = count_uses(Cursor::new(&input)).unwrap().unwrap();
-        assert_eq!(counts.len(), 461);
+        assert_eq!(counts.len(), 466);
         let reclaimed = check_with_counts(Cursor::new(&input), Some(counts)).unwrap();
         assert_eq!(reclaimed.declarations, 35);
         assert_eq!(reclaimed, check_export(Cursor::new(input)).unwrap());

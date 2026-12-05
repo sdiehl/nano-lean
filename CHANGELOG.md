@@ -8,6 +8,8 @@
 - Summaries name given and partial runs.
 - Fail `nl-mutate` on a silent oracle.
 - Reject negative fixtures in every checker.
+- Name `Quot` in the primitives fixture.
+- Skip oracle-blind quotient mutants.
 - Guard major eta against Prop structures.
 - Type inductives in the term core.
 - Propagate resource stops from rule derivation.
