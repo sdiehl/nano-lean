@@ -147,7 +147,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             deriving: false,
             derivations: 0,
             epoch: EPOCH
-                .fetch_update(Relaxed, Relaxed, |e| e.checked_add(1))
+                .try_update(Relaxed, Relaxed, |e| e.checked_add(1))
                 .expect("value memo epochs exhausted")
                 + 1,
             #[cfg(feature = "memocheck")]

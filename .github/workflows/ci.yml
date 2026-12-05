@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy, rustfmt
       - run: cargo fmt --all -- --check
@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
       - run: cargo test --release --locked --test verdicts --test mutate --test cli
       - run: cargo test --release --locked --features derivecheck --test verdicts --test mutate
       - run: cargo clippy --locked --all-targets --features memocheck -- -D warnings
@@ -52,7 +52,7 @@ jobs:
       ARENA_REV: 09206c816756d9ce39b5098cf6be06b66dac4f7f
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
       - uses: actions/cache@v4
         with:
           path: |

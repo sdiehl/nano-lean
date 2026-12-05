@@ -104,7 +104,7 @@ fn mul(x: &BigUint, y: &BigUint) -> BigUint {
 /// Adds `xi * short` into the base 2^32 digits of `out`.
 fn mac(out: &mut [u32], xi: u64, short: &[u64]) {
     let mut carry = 0u128;
-    let mut pairs = out.chunks_exact_mut(2);
+    let mut pairs = out.as_chunks_mut::<2>().0.iter_mut();
     for (&sj, p) in short.iter().zip(pairs.by_ref()) {
         let a = u64::from(p[0]) | u64::from(p[1]) << 32;
         let t = u128::from(a) + u128::from(xi) * u128::from(sj) + carry;

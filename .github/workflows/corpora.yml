@@ -58,7 +58,7 @@ jobs:
       COVERAGE: ${{ matrix.coverage }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
       - name: Build release checker
         run: cargo build --release --locked --bin nl-fast
       - uses: actions/cache/restore@v4

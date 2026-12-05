@@ -1,5 +1,5 @@
 use super::eval::{SPINE, WIDE_SPINE, agree};
-use super::tables::{Inferred, Mode, Scoped};
+use super::tables::{Inferred, Mode, Scoped, fx};
 use super::value::{Clo, Env, Head, K, Sub, V, key};
 use super::{R, Vc, stat};
 use crate::checker::env::Decls;
@@ -290,8 +290,13 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 reject!(self, "expected a function type")
             };
             if mode == Mode::Check {
-                let at = self.infer(env, sub, a, Mode::Check)?;
-                ensure!(self, self.def_eq(at, d)?, "application type mismatch");
+                let ok = if matches!(*a, Expr::Lam { .. }) && matches!(d.k, K::Pi(..)) {
+                    self.check_lam(env, sub, a, d)?
+                } else {
+                    let at = self.infer(env, sub, a, Mode::Check)?;
+                    self.def_eq(at, d)?
+                };
+                ensure!(self, ok, "application type mismatch");
             }
             let x = if self.uses_arg(c) {
                 self.eval(env, sub, a)?
@@ -301,6 +306,52 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             ft = self.inst_pi(p, c, x)?;
         }
         Ok(ft)
+    }
+
+    /// Whether the lambda `e` inhabits the Pi value `want`. Each binder's domain is compared
+    /// with the one expected and the body is checked against the instantiated codomain, so the
+    /// lambda's own Pi type is never built and compared.
+    #[inline(never)]
+    fn check_lam(&mut self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>, want: V<'t>) -> R<bool> {
+        let k = (e, sub, if e.closed() { 0 } else { env.key() }, key(want));
+        let h = fx(&k);
+        if let Some(&uparams) = self.t.checked.find(h, &k)
+            && !self.bypassed()
+            && self.within(uparams)
+        {
+            self.scoped += u64::from(!uparams.is_empty());
+            return Ok(true);
+        }
+        let mark = self.scoped;
+        let ok = self.restoring_depth(|vc| {
+            let (mut env, mut e, mut want) = (env, e, want);
+            while let Expr::Lam { ty, body, .. } = *e
+                && let K::Pi(d, c) = want.k
+            {
+                vc.tick()?;
+                let s = vc.infer(env, sub, ty, Mode::Check)?;
+                vc.ensure_sort(s)?;
+                let dom = vc.eval(env, sub, ty)?;
+                if !ptr::eq(dom, d) && !vc.def_eq(dom, d)? {
+                    return Ok(false);
+                }
+                let x = vc.binder_local(dom);
+                env = vc.push(env, x);
+                want = vc.inst(c, x)?;
+                e = body;
+            }
+            let at = vc.infer(env, sub, e, Mode::Check)?;
+            vc.def_eq(at, want)
+        })?;
+        if ok {
+            let uparams = if self.scoped == mark {
+                LevelsPtr::new(&[])
+            } else {
+                self.uparams
+            };
+            self.t.checked.insert_new(h, k, uparams);
+        }
+        Ok(ok)
     }
 
     /// Instantiates the codomain of `p`, whose closure is `c`, memoized for untyped closures.

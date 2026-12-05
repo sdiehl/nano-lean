@@ -55,7 +55,7 @@ jobs:
       PROJECT: .ci/${{ matrix.project }}/${{ matrix.root }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: dtolnay/rust-toolchain@1.100.0
       - run: cargo build --release --locked --bin nl-fast
       - uses: actions/checkout@v4
         with:

@@ -133,6 +133,8 @@ pub(super) struct Tables<'t> {
     pub(super) insts: Lossy<(usize, usize), V<'t>, 16>,
     /// Trimmed environments by source and support mask.
     pub(super) prunes: Lossy<(usize, u32), Env<'t>, 12>,
+    /// Lambdas already checked against a Pi value, with the parameters the check relied on.
+    pub(super) checked: Lossy<(ExprPtr<'t>, Sub<'t>, usize, usize), LevelsPtr<'t>, 14>,
     pub(super) frames: [Logged<&'t Ptrs<'t>, Env<'t>>; 2],
     pub(super) lazies: [Set<'t, Lazy<'t>>; 2],
     /// Literals with their hashes, keyed by the arena's copy.
@@ -180,6 +182,7 @@ impl<'t> Tables<'t> {
             envs: _,
             insts: _,
             prunes: _,
+            checked: _,
             frames: _,
             nats: _,
         } = self;
@@ -225,6 +228,7 @@ impl Tables<'_> {
             envs,
             insts,
             prunes,
+            checked,
             frames,
             lazies,
             nats,
@@ -253,6 +257,7 @@ impl Tables<'_> {
         hc.iter_mut().for_each(|l| l.empty(keep));
         envs.iter_mut().for_each(|l| l.empty(keep));
         prunes.empty(keep);
+        checked.empty(keep);
         insts.empty(keep);
         infer_proj.empty(keep);
         eval_proj.empty(keep);
@@ -828,6 +833,7 @@ impl Tables<'_> {
             envs,
             insts,
             prunes,
+            checked,
             frames,
             lazies,
             nats,
@@ -861,6 +867,7 @@ impl Tables<'_> {
             "envs_open" envs[1],
             "insts" insts,
             "prunes" prunes,
+            "checked" checked,
             "frames_closed" frames[0],
             "frames_open" frames[1],
             "lazies_closed" lazies[0],

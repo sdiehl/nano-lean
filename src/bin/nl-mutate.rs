@@ -72,21 +72,23 @@ impl Oracle {
 
     /// Lean accepts unsafe definitions and recomputes inductive metadata, which nl rejects
     /// by policy, so those operators only count when Lean rejects.
-    fn disagrees(&self, op: Operator, lines: &[Value], v: &Verdicts) -> bool {
+    fn disagrees(&self, op: Operator, lines: &[Value], v: &Verdicts) -> Option<&'static str> {
         let all = v.all();
         let policy = matches!(
             op,
             Operator::Unsafe | Operator::InductiveCount | Operator::InductiveFlag
         );
+        let accepted = all.iter().any(|(_, v)| v.accepted());
         match self.run(lines) {
-            Some(true) => !policy && all.iter().any(|(_, v)| v.rejected()),
-            Some(false) => all.iter().any(|(_, v)| v.accepted()),
-            None => false,
+            Some(true) => (!policy && all.iter().any(|(_, v)| v.rejected())).then_some(DISAGREES),
+            Some(false) => accepted.then_some(DISAGREES),
+            None => accepted.then_some(NO_VERDICT),
         }
     }
 }
 
-const LEAN_DISAGREES: &str = "the oracle disagrees";
+const DISAGREES: &str = "the oracle disagrees";
+const NO_VERDICT: &str = "the oracle gave no verdict on an accepted mutant";
 
 fn judge(
     oracle: Option<&Oracle>,
@@ -96,24 +98,34 @@ fn judge(
     mutant: &[Value],
     v: &Verdicts,
 ) -> Option<&'static str> {
-    mutate::finding(expect, baseline, v).or_else(|| {
-        oracle
-            .is_some_and(|o| o.disagrees(op, mutant, v))
-            .then_some(LEAN_DISAGREES)
-    })
+    mutate::finding(expect, baseline, v).or_else(|| oracle?.disagrees(op, mutant, v))
 }
 
-fn oracle_for(program: Option<&Path>, lines: &[Value], timeout: Duration) -> Option<Oracle> {
+/// The oracle is consulted only on a baseline both sides accept. One it cannot judge, or
+/// rejects where nl accepts, is an error, so a broken oracle never passes for agreement.
+fn oracle_for(
+    program: Option<&Path>,
+    lines: &[Value],
+    baseline: &Verdicts,
+    timeout: Duration,
+) -> Result<Option<Oracle>, &'static str> {
+    let Some(program) = program else {
+        return Ok(None);
+    };
     let o = Oracle {
-        program: program?.to_path_buf(),
+        program: program.to_path_buf(),
         file: std::env::temp_dir().join(format!("nl-mutate-{}.ndjson", std::process::id())),
         timeout,
     };
-    if o.run(lines) == Some(true) {
-        Some(o)
-    } else {
-        println!("the oracle does not accept the baseline, so it is not consulted");
-        None
+    let accepted = baseline.all().iter().any(|(_, v)| v.accepted());
+    match o.run(lines) {
+        Some(true) if accepted => Ok(Some(o)),
+        Some(false) if accepted => Err("the oracle rejects a baseline nl accepts"),
+        Some(_) => {
+            println!("nl does not accept the baseline, so the oracle is not consulted");
+            Ok(None)
+        }
+        None => Err("the oracle gave no verdict on the baseline"),
     }
 }
 
@@ -143,7 +155,13 @@ fn main() -> ExitCode {
         eprint!("baseline disagrees\n{baseline}");
         return ExitCode::FAILURE;
     }
-    let oracle = oracle_for(o.oracle.as_deref(), &lines, budget * 10);
+    let oracle = match oracle_for(o.oracle.as_deref(), &lines, &baseline, budget * 10) {
+        Ok(oracle) => oracle,
+        Err(e) => {
+            eprintln!("{}: {e}", o.path.display());
+            return ExitCode::FAILURE;
+        }
+    };
     let oracle = oracle.as_ref();
     let stem = o
         .path

@@ -60,6 +60,26 @@ fn checkers_agree_with_golden_verdicts() {
 }
 
 #[test]
+fn negative_fixtures_reject_in_every_checker() {
+    let negative = |p: &PathBuf| {
+        let stem = p.file_stem().unwrap().to_string_lossy();
+        stem.starts_with("invalid-") || stem.ends_with("-bad")
+    };
+    let paths = sources("tests/fixtures", "ndjson")
+        .into_iter()
+        .filter(negative)
+        .chain(sources("tests/fixtures/fuzz", "ndjson"));
+    let mut failed = Vec::new();
+    for path in paths {
+        let verdicts = verdict::check(&export(&path), Limits::default());
+        if !verdicts.all().iter().all(|(_, v)| v.rejected()) {
+            failed.push(format!("{}\n{verdicts}", path.display()));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
 fn every_rejection_is_shared() {
     let mut failed = Vec::new();
     for path in sources("tests/fixtures/core", "ltc") {

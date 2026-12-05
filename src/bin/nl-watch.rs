@@ -1,5 +1,5 @@
 use clap::Parser;
-use nano_lean::fast::{self, Checks, Config};
+use nano_lean::fast::{self, Checks, Config, Scope};
 use nano_lean::import;
 use nano_lean::term::arena::Arena;
 use notify::{Event, RecursiveMode, Watcher};
@@ -268,7 +268,10 @@ impl Watch {
         let indices: Vec<u32> = (0..store.declars.len() as u32).collect();
         let stop = AtomicBool::new(false);
         let code = thread::scope(|sc| {
-            let run = sc.spawn(|| self.checks.run(&store, &indices, cache.as_ref(), &stop));
+            let run = sc.spawn(|| {
+                self.checks
+                    .run(&store, &indices, cache.as_ref(), &stop, Scope::default())
+            });
             while !run.is_finished() {
                 if interrupted(rx) {
                     stop.store(true, Relaxed);

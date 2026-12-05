@@ -1,6 +1,6 @@
 use clap::{Parser, value_parser};
 use nano_lean::export::ExportError;
-use nano_lean::fast::{self, Checks, Config, MAX_THREADS, TABLE_BITS};
+use nano_lean::fast::{self, Checks, Config, MAX_THREADS, Scope, TABLE_BITS};
 use nano_lean::import::{self, blean};
 use nano_lean::term::{arena::Arena, decl::Declar, intern::Store};
 use std::collections::HashSet;
@@ -290,6 +290,11 @@ fn main() {
         eprintln!("requested declaration not found");
         process::exit(2);
     }
+    let narrowed = filtered || indices.len() < store.declars.len() - own as usize;
+    let scope = Scope {
+        given: own as usize,
+        partial: narrowed.then_some(store.declars.len() - own as usize),
+    };
     let code = {
         let cache = o.config.cache.as_deref().map(|p| {
             o.checks.open_cache(&store, p).unwrap_or_else(|e| {
@@ -303,6 +308,7 @@ fn main() {
             &indices,
             cache.as_ref().and_then(Option::as_ref),
             &STOP,
+            scope,
         );
         if let (Some(p), Some(Some(c))) = (&o.config.cache, &cache) {
             let keep = filtered || o.limit != usize::MAX || STOP.load(Relaxed);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.6 (2026-12-05)
+
+- Check lambda arguments against expected Pi.
+- Update `olean-export` to 0.9.0.
+- Build with Rust 1.100.0.
+- Summaries name given and partial runs.
+- Fail `nl-mutate` on a silent oracle.
+- Reject negative fixtures in every checker.
+
 ## 0.4.5 (2026-12-05)
 
 - Train PGO on arena-format Init.

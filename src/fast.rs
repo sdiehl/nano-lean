@@ -18,7 +18,28 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, io::ErrorKind};
+use std::{fmt, fs, io::ErrorKind};
+
+/// What a run left unchecked, named on the summary line so a narrowed run never reads as a full one.
+#[derive(Clone, Copy, Default)]
+pub struct Scope {
+    /// Declarations a module view takes as given.
+    pub given: usize,
+    /// The export's declarations when a filter or limit checked only some of them.
+    pub partial: Option<usize>,
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.given > 0 {
+            write!(f, ", {} taken as given", self.given)?;
+        }
+        if let Some(of) = self.partial {
+            write!(f, ", partial run of {of}")?;
+        }
+        Ok(())
+    }
+}
 
 const PROGRESS_TEMPLATE: &str = "{spinner:.green} [{elapsed_precise}] {wide_bar:.cyan/blue} {pos}/{len} {per_sec} ETA {eta_precise} {msg}";
 pub const CONFIG: &str = "nano-lean.toml";
@@ -203,6 +224,7 @@ impl Checks {
         indices: &[u32],
         cache: Option<&Cache<'a>>,
         stop: &AtomicBool,
+        scope: Scope,
     ) -> usize {
         let o = self;
         if let Some(b) = o.table_bits {
@@ -391,13 +413,13 @@ impl Checks {
                 String::new()
             };
             eprintln!(
-                "{} {n} declarations, {hits} cached, {fails} failed in {:.2?}{cut}",
+                "{} {n} declarations, {hits} cached, {fails} failed in {:.2?}{cut}{scope}",
                 if fails == 0 { "ok" } else { "FAIL" },
                 t.elapsed(),
             );
         } else {
             eprintln!(
-                "experimental checks {:.2?}: {} attempted, {} failures, {} fallbacks",
+                "experimental checks {:.2?}: {} attempted, {} failures, {} fallbacks{scope}",
                 t.elapsed(),
                 n,
                 fails.load(Relaxed),

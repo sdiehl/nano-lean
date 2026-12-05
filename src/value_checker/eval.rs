@@ -267,11 +267,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     /// Whether an earlier environment `o` agrees with this one on every slot `e` reads.
     #[inline(never)]
     fn projects(&mut self, o: Env<'t>, env: Env<'t>, e: ExprPtr<'t>) -> bool {
-        if !self.slots(e).is_some_and(|sl| agree(o, env, sl)) {
-            return false;
-        }
-        stat!(self, eproj_hit);
-        true
+        let hit = self.slots(e).is_some_and(|sl| agree(o, env, sl));
+        stat!(self, eproj_hit, hit);
+        hit
     }
 
     /// Under the identity substitution a constant head is its own neutral.
