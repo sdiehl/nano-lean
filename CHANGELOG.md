@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 (2026-12-05)
+
+- Train PGO on arena-format Init.
+- Compare all Nat primitive arguments.
+- Expand `""` without `Char.ofNat`.
+
 ## 0.4.4 (2026-11-28)
 
 - Reject Eq.refl without universe parameters.

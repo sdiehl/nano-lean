@@ -1,11 +1,12 @@
 #!/bin/sh
-# Builds target/release/nl-fast with a profile from checking Init, an export kept as a release asset.
+# Builds target/release/nl-fast with a profile from checking Init, an export kept as a release asset
+# in the arena's format (lean4export 3.1.0, Lean 4.36.0).
 # NL_PGO_TRAIN names more exports to train on, separated by spaces.
 set -eu
 cd "$(dirname "$0")/.."
 
-TAG=pgo-data-1
-SHA=be43e8fc8fa3f9212f6bf005a924834af5cbfdb2ec6b7524fc85efbaf5c6a76e
+TAG=pgo-data-2
+SHA=8fd52770281a3416dfd3712a82958a5987cf238bf665c66a56f1b09cd9498c4e
 URL=https://github.com/sdiehl/nano-lean/releases/download/$TAG/init.ndjson.gz
 FLAGS="-C target-cpu=native -C llvm-args=-align-all-functions=6"
 
@@ -16,6 +17,7 @@ sha() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
 if [ ! -f "$GZ" ] || [ "$(sha "$GZ")" != "$SHA" ]; then
   curl -fsSL "$URL" -o "$GZ"
   [ "$(sha "$GZ")" = "$SHA" ] || { echo "pgo data checksum mismatch" >&2; exit 1; }
+  rm -f "$D/init.ndjson"
 fi
 [ -f "$D/init.ndjson" ] || gzip -dc "$GZ" > "$D/init.ndjson"
 
