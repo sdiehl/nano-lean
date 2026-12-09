@@ -356,7 +356,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             return Ok(None);
         }
         let cls = self.ctx.levels(&ls[1..]);
-        if self.ctx.in_prop(&i, cls) {
+        if self.ctx.in_prop(&i, cls) && rec.all.first() != Some(&i.info.name) {
             return Ok(None);
         }
         let mut all = SmallVec::<[V<'t>; 16]>::from_slice(&args[..usize::from(i.num_params)]);

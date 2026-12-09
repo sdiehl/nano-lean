@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.7 (2026-12-06)
+
+- Fix eta for Prop structure majors.
+- Bump `olean-export` to 0.9.1.
+
 ## 0.4.6 (2026-12-05)
 
 - Check lambda arguments against expected Pi.
