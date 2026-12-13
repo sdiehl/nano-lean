@@ -144,7 +144,7 @@ In `nano-lean.toml`, `cache = "mathlib.accepted"` turns it on and `--no-cache` t
 threads = 10
 steps = 200000000
 arena_mib = 4096
-session_mib = 128
+session_mib = 192
 table_bits = 11
 fallback = false
 term_core = false
@@ -155,7 +155,7 @@ cache_audit = false
 ```
 
 Without the file the defaults are one thread, no prelude check, no axiom restriction and no cache.
-Each worker reuses its tables until its session arena exceeds `session_mib` (128 MiB by default).
+Each worker reuses its tables until its session arena exceeds `session_mib` (192 MiB by default).
 Lower this threshold to reduce memory use with many workers.
 
 ## License

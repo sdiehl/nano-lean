@@ -15,7 +15,7 @@
 - Carry lookup hashes through inference misses.
 - Allocate neutrals and their arguments together.
 - Pack the closure flag to shrink values to 64 bytes.
-- Raise the default worker session size to 128 MiB.
+- Raise the default worker session size to 192 MiB.
 - Substitute short universe lists on the stack.
 
 ## 0.4.7 (2026-12-06)

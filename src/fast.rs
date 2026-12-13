@@ -52,7 +52,7 @@ const WORKER_STACK_BYTES: usize = 256 << 20;
 const FAILURES_SHOWN: usize = 30;
 const TICK: Duration = Duration::from_millis(250);
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
-pub const DEFAULT_SESSION_MIB: u32 = 128;
+pub const DEFAULT_SESSION_MIB: u32 = 192;
 /// The slot bits `table_bits` can cap the lossy memo tables at.
 pub const TABLE_BITS: RangeInclusive<i64> = 10..=16;
 
