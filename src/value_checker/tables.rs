@@ -385,7 +385,13 @@ impl<K: Eq + Hash, V> Memo<K, V> {
     }
 
     pub(super) fn insert(&mut self, k: K, v: V) -> Option<V> {
-        match self.0.entry(fx(&k), |(x, _)| *x == k, |(k, _)| fx(k)) {
+        self.insert_hashed(fx(&k), k, v)
+    }
+
+    #[inline]
+    pub(super) fn insert_hashed(&mut self, h: u64, k: K, v: V) -> Option<V> {
+        debug_assert_eq!(h, fx(&k));
+        match self.0.entry(h, |(x, _)| *x == k, |(k, _)| fx(k)) {
             Entry::Occupied(mut e) => Some(replace(&mut e.get_mut().1, v)),
             Entry::Vacant(e) => {
                 e.insert((k, v));
@@ -442,7 +448,12 @@ impl<K, V> Deref for Logged<K, V> {
 impl<K: Copy + Eq + Hash, V> Logged<K, V> {
     #[inline]
     pub(super) fn insert(&mut self, k: K, v: V) -> Option<V> {
-        let old = self.map.insert(k, v);
+        self.insert_hashed(fx(&k), k, v)
+    }
+
+    #[inline]
+    pub(super) fn insert_hashed(&mut self, h: u64, k: K, v: V) -> Option<V> {
+        let old = self.map.insert_hashed(h, k, v);
         if old.is_none() && self.log.len() < LOG {
             self.log.push(k);
         }
@@ -559,6 +570,7 @@ impl<K: Copy + Eq + Hash, V: Copy, const BITS: u32> Lossy<K, V, BITS> {
         *s = (self.epoch, MaybeUninit::new((k, v)));
     }
 
+    #[cfg(test)]
     pub(super) fn insert(&mut self, k: K, v: V) {
         self.insert_new(fx(&k), k, v);
     }

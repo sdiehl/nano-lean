@@ -7,6 +7,14 @@
 - Reuse proven equalities in nested applications.
 - Share argument hashes across inference and evaluation.
 - Look up bound arguments once.
+- Hash arguments while evaluating short spines.
+- Intern neutrals with one table lookup.
+- Skip unused bindings and batch lambda arguments.
+- Share hashes across evaluation cache lookups.
+- Reuse inferred inputs for domains, lets and projections.
+- Carry lookup hashes through inference misses.
+- Allocate neutrals and their arguments together.
+- Pack the closure flag to shrink values to 64 bytes.
 
 ## 0.4.7 (2026-12-06)
 

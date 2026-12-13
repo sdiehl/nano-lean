@@ -337,3 +337,447 @@ fn checked_arguments_use_the_callers_environment() {
         assert!(std::ptr::eq(compound, expected));
     }
 }
+
+#[test]
+fn evaluated_spines_share_values_with_split_applications() {
+    use eval::SPINE;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = vc.id;
+    let name = vc.ctx.str1("f");
+    let constant = vc.ctx.konst(name, id.ks);
+    let var = vc.ctx.var(0);
+    let prop = vc.ctx.sort(vc.ctx.zero());
+    let family = vc.fresh_local(vc.dummy);
+    let env = vc.push(Env::EMPTY, family);
+    let mut args = Vec::new();
+    let mut vals = Vec::new();
+    for n in 1..=SPINE + 1 {
+        let arg = if n % 2 == 0 { var } else { prop };
+        args.push(arg);
+        vals.push(vc.eval(env, id, arg).unwrap());
+        for head in [constant, var] {
+            let app = vc.ctx.apps(head, &args);
+            let direct = vc.eval(env, id, app).unwrap();
+            let f = vc.eval(env, id, head).unwrap();
+            let prefix = vc.apply(f, &vals[..n / 2]).unwrap();
+            let split = vc.apply(prefix, &vals[n / 2..]).unwrap();
+            assert!(std::ptr::eq(direct, split), "arity {n}");
+            assert_eq!(direct.open, head == var || n > 1);
+            let K::Neu(_, actual) = direct.k else {
+                unreachable!()
+            };
+            assert_eq!(actual.len(), n);
+            assert!(actual.iter().zip(&vals).all(|(&a, &b)| std::ptr::eq(a, b)));
+        }
+    }
+}
+
+#[test]
+fn evaluating_a_lambda_spine_applies_the_remaining_arguments() {
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = vc.id;
+    let var = vc.ctx.var(0);
+    let prop = vc.ctx.sort(vc.ctx.zero());
+    let f = vc.fresh_local(vc.dummy);
+    let env = vc.push(Env::EMPTY, f);
+    let identity = vc.ctx.lam(prop, var);
+    let app = vc.ctx.apps(identity, &[var, prop, var]);
+    let actual = vc.eval(env, id, app).unwrap();
+    let p = vc.eval(env, id, prop).unwrap();
+    let expected = vc.apply(f, &[p, f]).unwrap();
+    assert!(std::ptr::eq(actual, expected));
+}
+
+#[test]
+fn neutral_spines_distinguish_universe_substitutions() {
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let z = vc.ctx.zero();
+    let u = vc.ctx.str1("u");
+    let param = vc.ctx.param(u);
+    let params = vc.ctx.levels(&[param]);
+    let levels = vc.ctx.levels(&[z]);
+    let sub = vc.sub(params, levels);
+    let name = vc.ctx.str1("f");
+    let poly = vc.ctx.konst(name, params);
+    let mono = vc.ctx.konst(name, levels);
+    let p = vc.ctx.sort(z);
+    let generic = vc.ctx.app(poly, p);
+    let concrete = vc.ctx.app(mono, p);
+    let x = vc.eval(Env::EMPTY, sub, generic).unwrap();
+    let y = vc.eval(Env::EMPTY, vc.id, concrete).unwrap();
+    let other = vc.eval(Env::EMPTY, vc.id, generic).unwrap();
+    assert!(std::ptr::eq(x, y));
+    assert!(!std::ptr::eq(x, other));
+}
+
+#[test]
+fn beta_frames_keep_binder_order_and_captures() {
+    use eval::SPINE;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = vc.id;
+    let prop = vc.ctx.sort(vc.ctx.zero());
+    let outer = vc.fresh_local(vc.dummy);
+    let env = vc.push(Env::EMPTY, outer);
+    let x = vc.ctx.var(0);
+    let args: Vec<_> = (0..=SPINE).map(|_| vc.fresh_local(vc.dummy)).collect();
+    for n in [1, 2, 3, 5, SPINE, SPINE + 1] {
+        let args = &args[..n];
+        let last = args[n - 1];
+        let first = vc.ctx.var((n - 1) as u16);
+        let captured = vc.ctx.var(n as u16);
+        let short = vc.ctx.var(n.min(3) as u16 - 1);
+        let cases = [
+            (prop, vc.eval(Env::EMPTY, id, prop).unwrap()),
+            (x, last),
+            (first, args[0]),
+            (captured, outer),
+            (vc.ctx.app(first, x), vc.apply(args[0], &[last]).unwrap()),
+            (
+                vc.ctx.app(short, x),
+                vc.apply(args[n.saturating_sub(3)], &[last]).unwrap(),
+            ),
+            (vc.ctx.app(captured, x), vc.apply(outer, &[last]).unwrap()),
+        ];
+        for (mut body, expected) in cases {
+            for _ in 0..n {
+                body = vc.ctx.lam(prop, body);
+            }
+            let f = vc.eval(env, id, body).unwrap();
+            let actual = vc.apply(f, args).unwrap();
+            assert!(std::ptr::eq(actual, expected), "arity {n}");
+            let mut split = f;
+            for &a in args {
+                split = vc.apply(split, &[a]).unwrap();
+            }
+            assert!(std::ptr::eq(split, expected), "split arity {n}");
+        }
+    }
+}
+
+#[test]
+fn instantiation_distinguishes_a_variable_from_its_type() {
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = vc.id;
+    let prop = vc.ctx.sort(vc.ctx.zero());
+    let ty = vc.eval(Env::EMPTY, id, prop).unwrap();
+    let x = vc.fresh_local(ty);
+    let y = vc.fresh_local(ty);
+    let env = vc.push(Env::EMPTY, y);
+    for (idx, expected) in [(0, x), (1, y)] {
+        let body = vc.ctx.var(idx);
+        let lam = vc.ctx.lam(prop, body);
+        let f = vc.eval(env, id, lam).unwrap();
+        let K::Lam(_, c) = f.k else { unreachable!() };
+        assert!(std::ptr::eq(vc.inst(c, x).unwrap(), expected));
+        let K::Pi(_, typed) = vc.type_of(f).unwrap().k else {
+            unreachable!()
+        };
+        assert!(std::ptr::eq(vc.inst(typed, x).unwrap(), ty));
+    }
+}
+
+#[test]
+fn projected_environments_agree_only_on_present_slots() {
+    use eval::{Slots, agree};
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let mut a = Env::EMPTY;
+    let mut b = Env::EMPTY;
+    for i in (0..66).rev() {
+        let x = vc.fresh_local(vc.dummy);
+        let y = if i == 1 || i == 30 {
+            vc.fresh_local(vc.dummy)
+        } else {
+            x
+        };
+        a = vc.push(a, x);
+        b = vc.push(b, y);
+    }
+    for i in 0..32 {
+        for j in i..32 {
+            let mask = (1 << i) | (1 << j);
+            assert_eq!(
+                agree(a, b, Slots::Mask(mask)),
+                mask & ((1 << 1) | (1 << 30)) == 0
+            );
+            assert!(!agree(Env::EMPTY, Env::EMPTY, Slots::Mask(mask)));
+        }
+    }
+}
+
+#[test]
+fn dependent_argument_reuses_only_computed_values() {
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    // g : (A : Sort 2) -> A -> A -> A. The type of g Type x Prop needs
+    // only Type, but its value must retain x and Prop in the original order.
+    for (probe, wrong_domain, wrong_arg) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let local = Arena::new();
+        let mut vc = Vc::new(&store, &local, Limits::default());
+        let id = vc.id;
+        let z = vc.ctx.zero();
+        let one = vc.ctx.succ(z);
+        let two = vc.ctx.succ(one);
+        let prop = vc.ctx.sort(z);
+        let ty = vc.ctx.sort(one);
+        let universe = vc.ctx.sort(two);
+        let x = vc.ctx.var(0);
+        let g = vc.ctx.var(1);
+        let f = vc.ctx.var(2);
+        let tail = vc.ctx.pi(g, f);
+        let body = vc.ctx.pi(x, tail);
+        let gty = vc.ctx.pi(universe, body);
+        let fty = vc.ctx.pi(if wrong_domain { prop } else { ty }, x);
+        let ft = vc.eval(Env::EMPTY, id, fty).unwrap();
+        let gt = vc.eval(Env::EMPTY, id, gty).unwrap();
+        let tv = vc.eval(Env::EMPTY, id, ty).unwrap();
+        let fv = vc.fresh_local(ft);
+        let gv = vc.fresh_local(gt);
+        let xv = vc.fresh_local(tv);
+        let env = vc.push(Env::EMPTY, fv);
+        let env = vc.push(env, gv);
+        let env = vc.push(env, xv);
+        let inner = vc.ctx.apps(g, &[ty, x, if wrong_arg { ty } else { prop }]);
+        let outer = vc.ctx.app(f, inner);
+        vc.probe_outer = probe.then_some(vc.steps_left);
+        let result = vc.infer(env, id, outer, Mode::Check);
+        if wrong_domain || wrong_arg {
+            assert!(result.is_err());
+            assert_eq!(vc.failure().reason(), "application type mismatch");
+            assert!(vc.t.eval_memo.probe(&(inner, id, env.key())).is_err());
+            continue;
+        }
+        let pv = vc.eval(Env::EMPTY, id, prop).unwrap();
+        let expected = vc.apply(gv, &[tv, xv, pv]).unwrap();
+        assert!(std::ptr::eq(result.unwrap(), expected));
+        assert!(std::ptr::eq(vc.eval(env, id, inner).unwrap(), expected));
+    }
+}
+
+#[test]
+fn repeated_arguments_recheck_the_domain_and_universe_scope() {
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    for change_scope in [false, true] {
+        let local = Arena::new();
+        let mut vc = Vc::new(&store, &local, Limits::default());
+        let id = vc.id;
+        let name = vc.ctx.str1("u");
+        let u = vc.ctx.param(name);
+        vc.uparams = vc.ctx.levels(&[u]);
+        let one = vc.ctx.succ(vc.ctx.zero());
+        let ty = vc.ctx.sort(one);
+        let prop = vc.ctx.sort(vc.ctx.zero());
+        let succ = vc.ctx.succ(u);
+        let domain = vc.ctx.sort(succ);
+        let arg = vc.ctx.sort(u);
+        let g = vc.ctx.var(0);
+        let f = vc.ctx.var(1);
+        let other = vc.ctx.var(2);
+        let gty = vc.ctx.pi(domain, ty);
+        let fty = vc.ctx.pi(ty, g);
+        let other_ty = if change_scope {
+            fty
+        } else {
+            vc.ctx.pi(prop, g)
+        };
+        let mut env = Env::EMPTY;
+        for expr in [other_ty, fty, gty] {
+            let t = vc.eval(Env::EMPTY, id, expr).unwrap();
+            let v = vc.fresh_local(t);
+            env = vc.push(env, v);
+        }
+        let inner = vc.ctx.app(g, arg);
+        let first = vc.ctx.app(f, inner);
+        let second = vc.ctx.app(other, inner);
+        vc.infer(env, id, first, Mode::Check).unwrap();
+        if change_scope {
+            vc.uparams = id.ks;
+            vc.included.clear();
+        }
+        assert!(vc.infer(env, id, second, Mode::Check).is_err());
+        let reason = if change_scope {
+            "undeclared universe parameter"
+        } else {
+            "application type mismatch"
+        };
+        assert_eq!(vc.failure().reason(), reason);
+    }
+}
+
+#[test]
+fn binder_domains_share_inputs_only_in_the_callers_environment() {
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = vc.id;
+    let one = vc.ctx.succ(vc.ctx.zero());
+    let ty = vc.ctx.sort(one);
+    let tv = vc.eval(Env::EMPTY, id, ty).unwrap();
+    let x = vc.ctx.var(0);
+    let y = vc.ctx.var(1);
+    let let_x = vc.ctx.let_(ty, x, x, false);
+    let let_y = vc.ctx.let_(ty, y, x, false);
+    let outer = vc.fresh_local(tv);
+    let env = vc.push(Env::EMPTY, outer);
+    for mode in [Mode::Only, Mode::Check] {
+        let inner = vc.fresh_local(tv);
+        let caller = vc.push(env, inner);
+        for (expr, expected) in [(x, inner), (y, outer), (let_x, inner), (let_y, outer)] {
+            let (level, v) = vc.infer_domain(caller, id, expr, mode).unwrap();
+            assert_eq!(level, one);
+            assert!(std::ptr::eq(v, expected));
+        }
+    }
+    let bad = vc.ctx.let_(ty, ty, x, false);
+    assert!(vc.infer_domain(env, id, bad, Mode::Check).is_err());
+    assert_eq!(vc.failure().reason(), "let value type mismatch");
+}
+
+#[test]
+fn neutral_spines_own_both_slices_and_survive_arena_growth() {
+    use value::{K, Val, key};
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let name = vc.ctx.str1("f");
+    let head = Head::Const(name, vc.id.ks);
+    let x = vc.fresh_local(vc.dummy);
+    let y = vc.fresh_local(vc.dummy);
+    let mut saved = Vec::new();
+    // Use a fresh arity for each split so each first call must allocate.
+    for (n, split) in [
+        (0, 0),
+        (1, 0),
+        (2, 2),
+        (3, 1),
+        (4, 0),
+        (5, 2),
+        (16, 15),
+        (17, 4),
+        (4097, 2048),
+    ] {
+        let mut args = vec![vc.dummy; n];
+        if split > 0 {
+            args[split - 1] = x;
+        }
+        if split < n && n != 4 {
+            args[split] = y;
+        }
+        let v = vc.neu(head, &args[..split], &args[split..]);
+        vc.memo_of(v).ty.set(Some(x));
+        saved.push((v, args.clone()));
+        args.fill(vc.dummy);
+    }
+    for (v, expected) in saved {
+        let n = expected.len();
+        let K::Neu(_, spine) = v.k else {
+            unreachable!()
+        };
+        assert_eq!(spine.as_ptr().addr(), key(v) + size_of::<Val>());
+        assert_eq!(spine.len(), n);
+        assert_eq!(v.open, expected.iter().any(|arg| arg.open));
+        assert!(
+            spine
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| std::ptr::eq(*a, *b))
+        );
+        let again = vc.neu(head, &[], &expected);
+        assert!(std::ptr::eq(v, again));
+        assert!(std::ptr::eq(vc.memo(again).unwrap().ty.get().unwrap(), x));
+    }
+}
+
+#[test]
+fn closure_tag_preserves_expression_metadata() {
+    use crate::term::expr::NLB_MASK;
+    use value::{Clo, Env};
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let prop = vc.ctx.sort(vc.ctx.zero());
+    let deep = vc.ctx.var(NLB_MASK - 1);
+    let free = vc.ctx.local(1, prop);
+    let both = vc.ctx.app(free, deep);
+    assert_eq!(both.meta(), u16::MAX);
+    for body in [prop, deep, free, both] {
+        for typed in [false, true] {
+            let c = Clo::new(Env::EMPTY, vc.id, body, typed);
+            assert_eq!(c.typed(), typed);
+            assert_eq!(c.body(), body);
+            assert!(std::ptr::eq(c.body().as_ref(), body.as_ref()));
+        }
+    }
+}
+
+#[test]
+fn closure_tag_distinguishes_interned_pi_values() {
+    use value::{Clo, Env};
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let one = vc.ctx.succ(vc.ctx.zero());
+    let ty = vc.ctx.sort(one);
+    let d = vc.eval(Env::EMPTY, vc.id, ty).unwrap();
+    let body = vc.ctx.var(0);
+    // On a local A : Type, one codomain returns A and the other returns Type.
+    let direct = Clo::new(Env::EMPTY, vc.id, body, false);
+    let typed = Clo::new(Env::EMPTY, vc.id, body, true);
+    let p = vc.mk_pi(d, direct, false);
+    let q = vc.mk_pi(d, typed, false);
+    assert!(std::ptr::eq(p, vc.mk_pi(d, direct, false)));
+    assert!(std::ptr::eq(q, vc.mk_pi(d, typed, false)));
+    assert!(!std::ptr::eq(p, q));
+    assert!(!vc.def_eq(p, q).unwrap());
+}

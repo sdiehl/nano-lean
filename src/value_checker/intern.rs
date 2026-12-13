@@ -3,16 +3,19 @@ use super::stats::Mk;
 use super::tables::fx;
 use super::value::{Clo, Head, K, Lazy, Sub, V, Val, key};
 use super::{Vc, stat};
-use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
-use rustc_hash::FxBuildHasher;
-use std::hash::{BuildHasher, Hash, Hasher};
+use crate::term::arena::Arena;
+use crate::term::ptr::{LevelPtr, LevelsPtr, NamePtr, TaggedExprPtr};
+use hashbrown::hash_table::Entry;
+use rustc_hash::FxHasher;
+use std::alloc::Layout;
+use std::hash::{Hash, Hasher};
 use std::ptr;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) enum HKey<'t> {
     Sort(LevelPtr<'t>),
-    Pi(usize, (usize, Sub<'t>, ExprPtr<'t>, bool)),
-    Lam(usize, (usize, Sub<'t>, ExprPtr<'t>, bool)),
+    Pi(usize, (usize, Sub<'t>, TaggedExprPtr<'t>)),
+    Lam(usize, (usize, Sub<'t>, TaggedExprPtr<'t>)),
     Const(NamePtr<'t>, LevelsPtr<'t>),
     Proj(NamePtr<'t>, u16, usize),
     Str(usize, usize),
@@ -20,7 +23,7 @@ pub(super) enum HKey<'t> {
 
 /// The interning key of a value, recomputed so the table stores only the value.
 fn hkey<'t>(k: K<'t>) -> HKey<'t> {
-    let ck = |c: Clo<'t>| (c.env.key(), c.sub, c.body, c.typed);
+    let ck = |c: Clo<'t>| (c.env.key(), c.sub, c.code);
     match k {
         K::Sort(l) => HKey::Sort(l),
         K::Pi(d, c) => HKey::Pi(key(d), ck(c)),
@@ -44,21 +47,32 @@ fn head_eq<'t>(a: Head<'t>, b: Head<'t>) -> bool {
     }
 }
 
-fn neu_hash<'t, 'v>(h: Head<'t>, n: usize, args: impl Iterator<Item = &'v V<'t>>) -> u64
-where
-    't: 'v,
-{
-    let mut s = FxBuildHasher.build_hasher();
-    match h {
-        Head::Local(i, ..) => (0u8, i).hash(&mut s),
-        Head::Const(c, l) => (1u8, c, l).hash(&mut s),
-        Head::Proj(c, i, x) => (2u8, c, i, key(x)).hash(&mut s),
+/// Hash the entire spine in application order, regardless of where it was split.
+#[derive(Default)]
+pub(super) struct SpineHash(FxHasher);
+
+impl SpineHash {
+    #[inline(always)]
+    pub(super) fn new(h: Head<'_>, n: usize) -> Self {
+        let mut s = FxHasher::default();
+        match h {
+            Head::Local(i, ..) => (0u8, i).hash(&mut s),
+            Head::Const(c, l) => (1u8, c, l).hash(&mut s),
+            Head::Proj(c, i, x) => (2u8, c, i, key(x)).hash(&mut s),
+        }
+        s.write_usize(n);
+        Self(s)
     }
-    s.write_usize(n);
-    for &a in args {
-        s.write_usize(key(a));
+
+    #[inline(always)]
+    pub(super) fn push(&mut self, v: V<'_>) {
+        self.0.write_usize(key(v));
     }
-    s.finish()
+
+    #[inline(always)]
+    fn finish(self) -> u64 {
+        self.0.finish()
+    }
 }
 
 #[repr(transparent)]
@@ -87,6 +101,37 @@ impl PartialEq for Ptrs<'_> {
 }
 
 impl Eq for Ptrs<'_> {}
+
+/// Store an applied neutral and its argument pointers in one arena allocation.
+#[inline]
+fn alloc_neutral<'t>(
+    arena: &'t Arena,
+    head: Head<'t>,
+    prefix: &[V<'t>],
+    rest: &[V<'t>],
+    open: bool,
+) -> V<'t> {
+    let n = prefix.len() + rest.len();
+    let args = Layout::array::<V<'t>>(n).expect("spine too large");
+    let (layout, offset) = Layout::new::<Val<'t>>()
+        .extend(args)
+        .expect("neutral too large");
+    let block = arena.alloc_layout(layout).as_ptr();
+    // SAFETY: extend places the aligned argument array after the value. Both
+    // copies target fresh, disjoint slots and initialize the entire array before
+    // it is borrowed. The arena keeps both regions alive for 't.
+    unsafe {
+        let dst = block.add(offset).cast::<V<'t>>();
+        if !prefix.is_empty() {
+            ptr::copy_nonoverlapping(prefix.as_ptr(), dst, prefix.len());
+        }
+        ptr::copy_nonoverlapping(rest.as_ptr(), dst.add(prefix.len()), rest.len());
+        let spine = std::slice::from_raw_parts(dst, n);
+        let v = block.cast::<Val<'t>>();
+        v.write(Val::new(K::Neu(head, spine), open));
+        &*v
+    }
+}
 
 impl<'t, 'a: 't> Vc<'t, 'a> {
     pub(crate) fn mk(&mut self, k: K<'t>, open: bool) -> V<'t> {
@@ -153,48 +198,53 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         v
     }
 
-    /// One table for open and closed neutrals, since the key decides openness.
     pub(crate) fn neu(&mut self, h: Head<'t>, sp: &[V<'t>], rest: &[V<'t>]) -> V<'t> {
+        let mut hash = SpineHash::new(h, sp.len() + rest.len());
+        for &v in sp.iter().chain(rest) {
+            hash.push(v);
+        }
+        self.neu_hashed(h, sp, rest, hash)
+    }
+
+    /// The hash selects a bucket. Only an exact head and argument match shares a value.
+    #[inline]
+    pub(super) fn neu_hashed(
+        &mut self,
+        h: Head<'t>,
+        sp: &[V<'t>],
+        rest: &[V<'t>],
+        hash: SpineHash,
+    ) -> V<'t> {
         stat!(self, spine_req);
-        let n = sp.len() + rest.len();
-        let hash = neu_hash(h, n, sp.iter().chain(rest));
+        let hash = hash.finish();
         let m = sp.len();
+        let n = m + rest.len();
         let same = |&(hv, v): &(u64, V<'t>)| {
             hv == hash
                 && matches!(v.k, K::Neu(g, a) if a.len() == n && head_eq(g, h)
                 && Ptrs::new(&a[..m]) == Ptrs::new(sp) && Ptrs::new(&a[m..]) == Ptrs::new(rest))
         };
-        if let Some(&(_, v)) = self.t.neus.find(hash, same) {
-            stat!(self, if v.open => neu_open_hit, neu_closed_hit);
-            return v;
-        }
-        self.neu_new(h, sp, rest, hash)
-    }
-
-    #[inline(never)]
-    fn neu_new(&mut self, h: Head<'t>, sp: &[V<'t>], rest: &[V<'t>], hash: u64) -> V<'t> {
-        let n = sp.len() + rest.len();
+        let vacant = match self.t.neus.entry(hash, same, |&(g, _)| g) {
+            Entry::Occupied(entry) => {
+                let v = entry.get().1;
+                stat!(self, if v.open => neu_open_hit, neu_closed_hit);
+                return v;
+            }
+            Entry::Vacant(entry) => entry,
+        };
         let open = match h {
             Head::Local(..) => true,
             Head::Const(..) => false,
             Head::Proj(_, _, x) => x.open,
         } || sp.iter().chain(rest).any(|a| a.open);
         stat!(self, if open => neu_open_miss, neu_closed_miss);
-        let all: &'t [V<'t>] = if sp.is_empty() {
-            self.ctx.arena.alloc_slice_copy(rest)
-        } else {
-            let m = sp.len();
-            self.ctx
-                .arena
-                .alloc_slice_fill_with(n, |i| if i < m { sp[i] } else { rest[i - m] })
-        };
         stat!(self, spine_new);
         stat!(self, spine_copied, n);
         stat!(self, vals);
         stat!(self, b_val, size_of::<Val>());
-        stat!(self, b_spine, size_of_val(all));
-        let v = self.ctx.arena.alloc(Val::new(K::Neu(h, all), open));
-        self.t.neus.insert_unique(hash, (hash, v), |&(g, _)| g);
+        stat!(self, b_spine, size_of_val(sp) + size_of_val(rest));
+        let v = alloc_neutral(self.ctx.arena, h, sp, rest, open);
+        vacant.insert((hash, v));
         v
     }
 }

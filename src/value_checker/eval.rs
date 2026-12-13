@@ -1,4 +1,4 @@
-use super::intern::Ptrs;
+use super::intern::{Ptrs, SpineHash};
 use super::tables::{Mode, fx, fx_at};
 use super::value::{Clo, Env, EnvNode, EnvObj, Frame, Head, K, Lazy, Sub, V, View, addr, key};
 use super::{R, Vc, stat};
@@ -19,6 +19,19 @@ use std::slice::Iter;
 /// Arguments an application spine holds before evaluation spills to the heap.
 pub(super) const SPINE: usize = 16;
 pub(super) const WIDE_SPINE: usize = 32;
+
+/// Only an unapplied neutral can go straight to the interning table.
+enum AppHead<'t> {
+    Bare(Head<'t>),
+    Apply(V<'t>),
+}
+
+/// The evaluation key extends the projection key with the environment.
+#[derive(Clone, Copy)]
+pub(super) struct ExprHash {
+    pub(super) exact: u64,
+    pub(super) projected: u64,
+}
 
 const SHALLOW: u32 = 8;
 /// A wide support at least `WIDE_FLOOR` long and this many times sparser than its span keeps the
@@ -96,12 +109,14 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 
     /// Inference and evaluation use the same key for a non-variable expression.
     #[inline(always)]
-    pub(super) fn expr_hash(&self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>) -> u64 {
-        if e.closed() {
-            fx_at(self.fxk, &(e, sub))
+    pub(super) fn expr_hash(&self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>) -> ExprHash {
+        let projected = fx_at(self.fxk, &(e, sub));
+        let exact = if e.closed() {
+            projected
         } else {
             fx_at(self.fxk, &(e, sub, env.key()))
-        }
+        };
+        ExprHash { exact, projected }
     }
 
     fn eval_compound(&mut self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>) -> R<V<'t>> {
@@ -115,8 +130,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         env: Env<'t>,
         sub: Sub<'t>,
         e: ExprPtr<'t>,
-        h: u64,
+        hash: ExprHash,
     ) -> R<V<'t>> {
+        let h = hash.exact;
         let closed = e.closed();
         let env = if closed { Env::EMPTY } else { env };
         match if closed {
@@ -129,7 +145,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 #[cfg(feature = "memocheck")]
                 self.audit_value("evaluation", v, |c| {
                     c.audit_bypass();
-                    c.eval_miss(env, sub, e, closed, 0)
+                    c.eval_miss(env, sub, e, closed, hash)
                 });
                 #[cfg(feature = "vstats")]
                 {
@@ -148,7 +164,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 }
                 Ok(v)
             }
-            Err(h) => self.eval_miss(env, sub, e, closed, h),
+            Err(_) => self.eval_miss(env, sub, e, closed, hash),
         }
     }
 
@@ -159,8 +175,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         sub: Sub<'t>,
         e: ExprPtr<'t>,
         closed: bool,
-        h: u64,
+        hash: ExprHash,
     ) -> R<V<'t>> {
+        let h = hash.exact;
         let audited = self.bypassed();
         #[cfg(feature = "memocheck")]
         self.audit_entered();
@@ -175,8 +192,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             _ => self.stats.ev_other += 1,
         }
         self.tick()?;
-        let proj = !closed && !audited && matches!(*e, Expr::App { .. }) && e.sup() != 0;
-        let hp = if proj { fx_at(self.fxk, &(e, sub)) } else { 0 };
+        // The two innermost binders rarely both survive a change of environment.
+        let proj =
+            !closed && !audited && matches!(*e, Expr::App { sup, .. } if sup != 0 && sup != 0b11);
+        let hp = hash.projected;
         if proj {
             stat!(self, eproj_probe);
             if let Some(&(o, v)) = self.t.eval_proj.find(hp, &(e, sub))
@@ -199,10 +218,19 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 let ls = self.ctx.subst_levels(levels, sub.ks, sub.vs);
                 self.mk(K::Neu(Head::Const(name, ls), &[]), false)
             }
-            Expr::App { .. } => 'app: {
+            Expr::App { fun, arg, .. } => 'app: {
+                // Unary and binary applications need no stack of pending arguments.
+                let Expr::App { fun: f, arg: x, .. } = *fun else {
+                    break 'app self.eval_args(env, sub, fun, &[arg])?;
+                };
+                if !matches!(*f, Expr::App { .. }) {
+                    break 'app self.eval_args(env, sub, f, &[arg, x])?;
+                }
                 let mut args = [MaybeUninit::<ExprPtr<'t>>::uninit(); SPINE];
-                let mut n = 0;
-                let mut f = e;
+                args[0].write(arg);
+                args[1].write(x);
+                let mut n = 2;
+                let mut f = f;
                 while let Expr::App { fun, arg, .. } = *f {
                     if n == SPINE {
                         break 'app self.eval_app_wide(env, sub, e)?;
@@ -211,45 +239,20 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                     n += 1;
                     f = fun;
                 }
-                let head = self.eval_head(env, sub, f)?;
-                let mut vs = [MaybeUninit::<V<'t>>::uninit(); SPINE];
-                for (slot, a) in vs[..n].iter_mut().zip(args[..n].iter().rev()) {
-                    // SAFETY: the walk above wrote the first `n` arguments.
-                    slot.write(self.eval(env, sub, unsafe { a.assume_init() })?);
-                }
-                // SAFETY: the loop above wrote the first `n` values.
-                let vs = unsafe { &*(ptr::from_ref(&vs[..n]) as *const [V<'t>]) };
-                self.eval_spine(head, vs)?
+                // SAFETY: the walk above wrote the first `n` arguments.
+                let args = unsafe { args[..n].assume_init_ref() };
+                self.eval_args(env, sub, f, args)?
             }
             Expr::Lam { ty, body, .. } => {
                 let env = self.trim(env, e)?;
                 let dom = self.lazy(env, sub, ty);
-                self.mk(
-                    K::Lam(
-                        dom,
-                        Clo {
-                            env,
-                            sub,
-                            body,
-                            typed: false,
-                        },
-                    ),
-                    env.open(),
-                )
+                self.mk(K::Lam(dom, Clo::new(env, sub, body, false)), env.open())
             }
             Expr::Pi { ty, body, .. } => {
                 let env = self.trim(env, e)?;
                 let d = self.eval(env, sub, ty)?;
                 self.mk(
-                    K::Pi(
-                        d,
-                        Clo {
-                            env,
-                            sub,
-                            body,
-                            typed: false,
-                        },
-                    ),
+                    K::Pi(d, Clo::new(env, sub, body, false)),
                     d.open || env.open(),
                 )
             }
@@ -289,26 +292,51 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         hit
     }
 
-    /// Under the identity substitution a constant head is its own neutral.
+    /// Evaluate short spines left to right, hashing each argument on arrival.
+    /// `args` is in reverse application order.
     #[inline(always)]
-    fn eval_head(
+    fn eval_args(
         &mut self,
         env: Env<'t>,
         sub: Sub<'t>,
         f: ExprPtr<'t>,
-    ) -> R<Result<V<'t>, Head<'t>>> {
-        Ok(match *f {
-            Expr::Const { name, levels, .. } if sub.is_id() => Err(Head::Const(name, levels)),
-            _ => Ok(self.eval(env, sub, f)?),
-        })
+        args: &[ExprPtr<'t>],
+    ) -> R<V<'t>> {
+        let head = self.eval_head(env, sub, f)?;
+        // Keep the loop branch-free. On the uncommon apply path the hash
+        // is discarded since beta reduction can change the head and spine.
+        let mut hash = match head {
+            AppHead::Bare(h) => SpineHash::new(h, args.len()),
+            AppHead::Apply(_) => SpineHash::default(),
+        };
+        let mut vs = [MaybeUninit::<V<'t>>::uninit(); SPINE];
+        let vs = &mut vs[..args.len()];
+        for (slot, &a) in vs.iter_mut().zip(args.iter().rev()) {
+            let v = self.eval(env, sub, a)?;
+            hash.push(v);
+            slot.write(v);
+        }
+        // SAFETY: the equal-length zip above initialized every slot.
+        let vs = unsafe { vs.assume_init_ref() };
+        match head {
+            AppHead::Bare(h) => Ok(self.neu_hashed(h, &[], vs, hash)),
+            AppHead::Apply(f) => self.apply(f, vs),
+        }
     }
 
+    /// Unapplied neutrals can be interned directly after evaluating the arguments.
     #[inline(always)]
-    fn eval_spine(&mut self, head: Result<V<'t>, Head<'t>>, vs: &[V<'t>]) -> R<V<'t>> {
-        match head {
-            Ok(fv) => self.apply(fv, vs),
-            Err(h) => Ok(self.neu(h, &[], vs)),
+    fn eval_head(&mut self, env: Env<'t>, sub: Sub<'t>, f: ExprPtr<'t>) -> R<AppHead<'t>> {
+        if let Expr::Const { name, levels, .. } = *f
+            && (sub.is_id() || levels.is_empty())
+        {
+            return Ok(AppHead::Bare(Head::Const(name, levels)));
         }
+        let v = self.eval(env, sub, f)?;
+        Ok(match v.k {
+            K::Neu(h, []) => AppHead::Bare(h),
+            _ => AppHead::Apply(v),
+        })
     }
 
     #[cold]
@@ -325,7 +353,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         for &a in args.iter().rev() {
             vs.push(self.eval(env, sub, a)?);
         }
-        self.eval_spine(head, &vs)
+        match head {
+            AppHead::Bare(h) => Ok(self.neu(h, &[], &vs)),
+            AppHead::Apply(f) => self.apply(f, &vs),
+        }
     }
 
     fn lazy(&mut self, env: Env<'t>, sub: Sub<'t>, ty: ExprPtr<'t>) -> &'t Lazy<'t> {
@@ -583,23 +614,64 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 
     pub(crate) fn inst(&mut self, c: Clo<'t>, x: V<'t>) -> R<V<'t>> {
         stat!(self, applies);
-        let env = self.push(c.env, x);
-        if c.typed {
-            self.infer(env, c.sub, c.body, Mode::Only)
+        let env = if c.body().closed() {
+            Env::EMPTY
+        } else if !c.typed()
+            && let Expr::Var { idx, .. } = *c.body()
+        {
+            return self.bound(c.env, &[x], idx);
         } else {
-            self.eval(env, c.sub, c.body)
+            self.push(c.env, x)
+        };
+        if c.typed() {
+            self.infer(env, c.sub, c.body(), Mode::Only)
+        } else {
+            self.eval(env, c.sub, c.body())
         }
+    }
+
+    /// Resolve a variable before building the environment for a run of lambdas.
+    fn bound(&mut self, env: Env<'t>, args: &[V<'t>], idx: u16) -> R<V<'t>> {
+        let i = usize::from(idx);
+        if i < args.len() {
+            return Ok(args[args.len() - 1 - i]);
+        }
+        match env.get((i - args.len()) as u16) {
+            Some(v) => Ok(v),
+            None => reject!(self, "unexpected bound variable"),
+        }
+    }
+
+    /// A body that only reads the new binders can use one frame in de Bruijn order.
+    fn beta_env(&mut self, mut env: Env<'t>, args: &[V<'t>], needed: usize) -> Env<'t> {
+        if needed <= args.len() {
+            if needed == 0 {
+                return Env::EMPTY;
+            }
+            env = Env::EMPTY;
+            if (3..=SPINE).contains(&needed) {
+                let mut buf = [self.dummy; SPINE];
+                let vals = &mut buf[..needed];
+                vals.copy_from_slice(&args[args.len() - needed..]);
+                vals.reverse();
+                return self.frame(vals);
+            }
+        }
+        for &v in &args[args.len().saturating_sub(needed)..] {
+            env = self.push(env, v);
+        }
+        env
     }
 
     /// May answer true for a wide body, where exact support is quadratic down a ladder.
     pub(crate) fn uses_arg(&self, c: Clo<'t>) -> bool {
-        !c.body.closed() && c.body.sup() & 1 != 0
+        !c.body().closed() && c.body().sup() & 1 != 0
     }
 
     pub(crate) fn reads_arg(&mut self, c: Clo<'t>) -> bool {
-        match self.slots(c.body) {
+        match self.slots(c.body()) {
             Some(mut s) => s.next() == Some(0),
-            None => mentions(c.body, 0, &mut FxHashSet::default()),
+            None => mentions(c.body(), 0, &mut FxHashSet::default()),
         }
     }
 
@@ -607,21 +679,27 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let mut i = 0;
         while i < args.len() {
             match f.k {
-                K::Lam(_, c) if !c.typed => {
+                K::Lam(_, c) if !c.typed() => {
                     // Bind nested lambdas at once and evaluate only the innermost body.
                     stat!(self, applies);
                     stat!(self, beta_runs);
-                    let (mut env, mut body) = (self.push(c.env, args[i]), c.body);
+                    let start = i;
+                    let mut body = c.body();
                     i += 1;
                     while i < args.len()
                         && let Expr::Lam { body: b, .. } = *body
                     {
                         stat!(self, beta_chain);
-                        env = self.push(env, args[i]);
                         body = b;
                         i += 1;
                     }
-                    f = self.eval(env, c.sub, body)?;
+                    let bound = &args[start..i];
+                    f = if let Expr::Var { idx, .. } = *body {
+                        self.bound(c.env, bound, idx)?
+                    } else {
+                        let env = self.beta_env(c.env, bound, usize::from(body.nlb()));
+                        self.eval(env, c.sub, body)?
+                    };
                 }
                 K::Lam(_, c) => {
                     f = self.inst(c, args[i])?;
@@ -732,6 +810,15 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 /// they share, every later slot agrees once the last is in range.
 #[inline]
 pub(crate) fn agree(mut a: Env<'_>, mut b: Env<'_>, sl: Slots<'_>) -> bool {
+    // For one or two reads, direct lookups avoid setting up a pair of cursors.
+    if let Slots::Mask(m) = sl
+        && m.count_ones() <= 2
+    {
+        let same = |i| matches!((a.get(i), b.get(i)), (Some(x), Some(y)) if key(x) == key(y));
+        return m == 0
+            || (same(m.trailing_zeros() as u16)
+                && (m.is_power_of_two() || same(31 - m.leading_zeros() as u16)));
+    }
     let Some((max, _)) = sl.bounds() else {
         return true;
     };

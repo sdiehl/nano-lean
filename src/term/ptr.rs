@@ -66,6 +66,30 @@ const META_SHIFT: u32 = 48;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExprPtr<'a>(NonZeroU64, PhantomData<&'a Expr<'a>>);
 
+/// A separate handle so the low bit cannot reach an expression dereference.
+/// The tag leaves the metadata in the high bits intact.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct TaggedExprPtr<'a>(u64, PhantomData<&'a Expr<'a>>);
+
+impl<'a> TaggedExprPtr<'a> {
+    #[inline]
+    pub(crate) fn new(expr: ExprPtr<'a>, tag: bool) -> Self {
+        const { assert!(align_of::<Expr<'_>>() >= 2) };
+        Self(expr.0.get() | u64::from(tag), PhantomData)
+    }
+
+    #[inline]
+    pub(crate) fn tag(self) -> bool {
+        self.0 & 1 != 0
+    }
+
+    #[inline]
+    pub(crate) fn expr(self) -> ExprPtr<'a> {
+        let raw = NonZeroU64::new(self.0 & !1).expect("aligned expression pointer");
+        ExprPtr(raw, PhantomData)
+    }
+}
+
 impl<'a> ExprPtr<'a> {
     #[inline]
     pub fn new(r: &'a Expr<'a>, meta: Meta) -> Self {

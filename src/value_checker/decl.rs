@@ -69,9 +69,8 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let mut sorts = SmallVec::<[LevelPtr<'t>; 8]>::new();
         while let Expr::Pi { ty: b, body, .. } = *e {
             self.tick()?;
-            let s = self.infer(env, id, b, Mode::Check)?;
-            sorts.push(self.ensure_sort(s)?);
-            let dom = self.eval(env, id, b)?;
+            let (sort, dom) = self.infer_domain(env, id, b, Mode::Check)?;
+            sorts.push(sort);
             let x = self.binder_local(dom);
             env = self.push(env, x);
             e = body;

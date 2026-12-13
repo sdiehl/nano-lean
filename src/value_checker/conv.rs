@@ -41,7 +41,7 @@ fn zero(l: LevelPtr<'_>) -> bool {
 
 #[inline]
 fn same_code(a: Clo<'_>, b: Clo<'_>) -> bool {
-    a.body == b.body && a.typed == b.typed && a.sub == b.sub
+    a.code == b.code && a.sub == b.sub
 }
 
 #[inline]

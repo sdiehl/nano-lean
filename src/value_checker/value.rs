@@ -1,4 +1,4 @@
-use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
+use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr, TaggedExprPtr};
 use num_bigint::BigUint;
 use std::cell::Cell;
 use std::num::NonZeroUsize;
@@ -66,8 +66,25 @@ pub enum Head<'t> {
 pub struct Clo<'t> {
     pub env: Env<'t>,
     pub sub: Sub<'t>,
-    pub body: ExprPtr<'t>,
-    pub typed: bool,
+    pub code: TaggedExprPtr<'t>,
+}
+
+impl<'t> Clo<'t> {
+    pub fn new(env: Env<'t>, sub: Sub<'t>, body: ExprPtr<'t>, typed: bool) -> Self {
+        Self {
+            env,
+            sub,
+            code: TaggedExprPtr::new(body, typed),
+        }
+    }
+
+    pub fn body(self) -> ExprPtr<'t> {
+        self.code.expr()
+    }
+
+    pub fn typed(self) -> bool {
+        self.code.tag()
+    }
 }
 
 pub struct Lazy<'t> {
@@ -262,3 +279,6 @@ pub fn addr(v: V<'_>) -> NonZeroUsize {
 }
 
 const _: () = assert!(size_of::<EnvObj<'_>>() == 32);
+
+const _: () = assert!(size_of::<Clo<'_>>() == 32);
+const _: () = assert!(size_of::<Val<'_>>() == 64);

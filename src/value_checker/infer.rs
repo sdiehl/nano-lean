@@ -1,4 +1,4 @@
-use super::eval::{SPINE, WIDE_SPINE, agree};
+use super::eval::{ExprHash, SPINE, WIDE_SPINE, agree};
 use super::tables::{Inferred, Mode, Scoped, fx};
 use super::value::{Clo, Env, Head, K, Sub, V, key};
 use super::{R, Vc, stat};
@@ -11,9 +11,10 @@ use std::mem::MaybeUninit;
 use std::ptr;
 
 /// What inference already resolved if the codomain needs the argument's value.
+#[derive(Clone, Copy)]
 enum EvalInput<'t> {
     Bound(V<'t>),
-    Compound(u64),
+    Compound(ExprHash),
 }
 
 impl<'t, 'a: 't> Vc<'t, 'a> {
@@ -76,7 +77,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             }
             K::Lam(d, c) => {
                 let d = self.force(d)?;
-                self.mk(K::Pi(d, Clo { typed: true, ..c }), v.open)
+                self.mk(K::Pi(d, Clo::new(c.env, c.sub, c.body(), true)), v.open)
             }
             K::Neu(h, args) => {
                 let t = match h {
@@ -160,9 +161,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         body: ExprPtr<'t>,
         a: ExprPtr<'t>,
     ) -> R<V<'t>> {
-        let s = self.infer(env, sub, ty, Mode::Check)?;
-        self.ensure_sort(s)?;
-        let dom = self.eval(env, sub, ty)?;
+        let (_, dom) = self.infer_domain(env, sub, ty, Mode::Check)?;
         let used = !body.closed() && body.sup() & 1 != 0;
         let v = self.checked_arg(env, sub, a, dom, used)?;
         self.restoring_depth(|vc| {
@@ -192,10 +191,49 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         if !used {
             return Ok(None);
         }
-        Ok(Some(match input {
-            EvalInput::Bound(v) => v,
-            EvalInput::Compound(h) => self.eval_hashed(env, sub, a, h)?,
-        }))
+        self.eval_input(env, sub, a, input).map(Some)
+    }
+
+    #[inline(always)]
+    fn eval_input(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        e: ExprPtr<'t>,
+        input: EvalInput<'t>,
+    ) -> R<V<'t>> {
+        match input {
+            EvalInput::Bound(v) => Ok(v),
+            EvalInput::Compound(h) => self.eval_hashed(env, sub, e, h),
+        }
+    }
+
+    /// Check the sort before evaluating a binder's domain. A variable lookup
+    /// or a compound expression hash serves both operations.
+    #[inline]
+    pub(super) fn infer_domain(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        ty: ExprPtr<'t>,
+        mode: Mode,
+    ) -> R<(LevelPtr<'t>, V<'t>)> {
+        let (s, input) = self.infer_input(env, sub, ty, mode)?;
+        let level = self.ensure_sort(s)?;
+        Ok((level, self.eval_input(env, sub, ty, input)?))
+    }
+
+    fn check_let(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        ty: ExprPtr<'t>,
+        val: ExprPtr<'t>,
+    ) -> R<(V<'t>, V<'t>)> {
+        let (_, tv) = self.infer_domain(env, sub, ty, Mode::Check)?;
+        let (at, input) = self.infer_input(env, sub, val, Mode::Check)?;
+        ensure!(self, self.def_eq(at, tv)?, "let value type mismatch");
+        Ok((tv, self.eval_input(env, sub, val, input)?))
     }
 
     pub(crate) fn infer(
@@ -236,7 +274,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         #[cfg(feature = "memocheck")]
         self.audit_value("type", t, |c| {
             c.audit_bypass();
-            c.infer_slow(env, sub, e, mode)
+            c.infer_slow(env, sub, e, mode, c.expr_hash(env, sub, e))
         });
         Ok((t, input))
     }
@@ -249,8 +287,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         sub: Sub<'t>,
         e: ExprPtr<'t>,
         mode: Mode,
-        h: u64,
+        hash: ExprHash,
     ) -> R<V<'t>> {
+        let h = hash.exact;
         let closed = e.closed();
         let raw = (e, sub, env.key());
         let checked = if closed {
@@ -271,7 +310,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         {
             return Ok(hit.ty);
         }
-        self.infer_slow(env, sub, e, mode)
+        self.infer_slow(env, sub, e, mode, hash)
     }
 
     #[cold]
@@ -346,7 +385,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 reject!(self, "expected a function type")
             };
             let mut x = argument(self, a, d, c)?;
-            if c.typed {
+            if c.typed() {
                 ft = self.inst(c, x)?;
                 continue;
             }
@@ -369,22 +408,22 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             if cached.is_none()
                 && args.len() >= 2
                 && self.probe_outer.is_none()
-                && matches!(*c.body, Expr::Pi { .. })
+                && matches!(*c.body(), Expr::Pi { .. })
             {
                 self.t.insts.insert_new(h, k, None);
                 let mut next = c;
-                while let Expr::Pi { ty, body, .. } = *next.body {
+                while let Expr::Pi { ty, body, .. } = *next.body() {
                     let Some(a) = args.next() else { break };
                     self.tick()?;
                     // The next domain lives in the function's closure, whereas
                     // the argument still lives in the caller's environment.
-                    let env = if next.body.closed() {
+                    let env = if next.body().closed() {
                         Env::EMPTY
                     } else {
                         self.push(next.env, x)
                     };
                     let dom = self.eval(env, next.sub, ty)?;
-                    next = Clo { env, body, ..next };
+                    next = Clo::new(env, next.sub, body, false);
                     x = argument(self, a, dom, next)?;
                 }
                 ft = self.inst(next, x)?;
@@ -417,9 +456,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 && let K::Pi(d, c) = want.k
             {
                 vc.tick()?;
-                let s = vc.infer(env, sub, ty, Mode::Check)?;
-                vc.ensure_sort(s)?;
-                let dom = vc.eval(env, sub, ty)?;
+                let (_, dom) = vc.infer_domain(env, sub, ty, Mode::Check)?;
                 if !ptr::eq(dom, d) && !vc.def_eq(dom, d)? {
                     return Ok(false);
                 }
@@ -443,14 +480,21 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     #[inline(never)]
-    fn infer_slow(&mut self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>, mode: Mode) -> R<V<'t>> {
+    fn infer_slow(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        e: ExprPtr<'t>,
+        mode: Mode,
+        hash: ExprHash,
+    ) -> R<V<'t>> {
         self.tick()?;
         let closed = e.closed();
         let raw = (e, sub, env.key());
         let mark = self.scoped;
         if closed {
             if !self.bypassed()
-                && let Some(&h) = self.t.infer_closed[Mode::Check].get(&(e, sub))
+                && let Ok(&h) = self.t.infer_closed[Mode::Check].probe_hashed(hash.exact, &(e, sub))
                 && self.admit(h)
             {
                 stat!(self, closed_hit);
@@ -459,7 +503,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             stat!(self, closed_miss);
             if mode == Mode::Only
                 && !self.bypassed()
-                && let Some(h) = self.t.infer_closed[Mode::Only].get(&(e, sub))
+                && let Ok(h) = self.t.infer_closed[Mode::Only].probe_hashed(hash.exact, &(e, sub))
             {
                 return Ok(h.ty);
             }
@@ -479,13 +523,13 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 _ => None,
             };
             if let Some(h) = hit {
-                self.t.infer_open[mode].insert(raw, h);
+                self.t.infer_open[mode].insert_hashed(hash.exact, raw, h);
                 return Ok(h.ty);
             }
         }
         let proj = !closed && matches!(*e, Expr::App { .. }) && !self.bypassed();
-        if proj && let Some(h) = self.infer_projected(env, sub, e, mode) {
-            self.t.infer_open[mode].insert(raw, h);
+        if proj && let Some(h) = self.infer_projected(env, sub, e, mode, hash.projected) {
+            self.t.infer_open[mode].insert_hashed(hash.exact, raw, h);
             return Ok(h.ty);
         }
         #[cfg(feature = "memocheck")]
@@ -548,47 +592,29 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                     self.infer_binder(env, sub, dom, body, Mode::Check)?;
                 }
                 self.mk(
-                    K::Pi(
-                        dom,
-                        Clo {
-                            env,
-                            sub,
-                            body,
-                            typed: true,
-                        },
-                    ),
+                    K::Pi(dom, Clo::new(env, sub, body, true)),
                     dom.open || env.open(),
                 )
             }
             Expr::Pi { ty, body, .. } => {
-                let s = self.infer(env, sub, ty, mode)?;
-                let s1 = self.ensure_sort(s)?;
-                let dom = self.eval(env, sub, ty)?;
+                let (s1, dom) = self.infer_domain(env, sub, ty, mode)?;
                 let s = self.infer_binder(env, sub, dom, body, mode)?;
                 let s2 = self.ensure_sort(s)?;
                 let l = self.ctx.imax(s1, s2);
                 self.mk(K::Sort(l), false)
             }
             Expr::Let { data, .. } if mode == Mode::Only || !self.nat_typed(data.ty) => {
-                if mode == Mode::Check {
-                    let s = self.infer(env, sub, data.ty, Mode::Check)?;
-                    self.ensure_sort(s)?;
-                    let tv = self.eval(env, sub, data.ty)?;
-                    let at = self.infer(env, sub, data.val, Mode::Check)?;
-                    ensure!(self, self.def_eq(at, tv)?, "let value type mismatch");
-                }
-                let v = self.eval(env, sub, data.val)?;
+                let v = if mode == Mode::Check {
+                    self.check_let(env, sub, data.ty, data.val)?.1
+                } else {
+                    self.eval(env, sub, data.val)?
+                };
                 let env1 = self.push(env, v);
                 self.infer(env1, sub, data.body, mode)?
             }
             // A Nat let body sees a local, so closed literal folding never forces the value.
             Expr::Let { data, .. } => {
-                let s = self.infer(env, sub, data.ty, Mode::Check)?;
-                self.ensure_sort(s)?;
-                let tv = self.eval(env, sub, data.ty)?;
-                let at = self.infer(env, sub, data.val, Mode::Check)?;
-                ensure!(self, self.def_eq(at, tv)?, "let value type mismatch");
-                let v = self.eval(env, sub, data.val)?;
+                let (tv, v) = self.check_let(env, sub, data.ty, data.val)?;
                 let x = self.local(tv, Some(v));
                 let env1 = self.push(env, x);
                 let t = self.infer(env1, sub, data.body, Mode::Check)?;
@@ -597,10 +623,12 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             Expr::Proj {
                 name, idx, e: s, ..
             } => {
-                if mode == Mode::Check {
-                    self.infer(env, sub, s, Mode::Check)?;
-                }
-                let sv = self.eval(env, sub, s)?;
+                let sv = if mode == Mode::Check {
+                    let (_, input) = self.infer_input(env, sub, s, mode)?;
+                    self.eval_input(env, sub, s, input)?
+                } else {
+                    self.eval(env, sub, s)?
+                };
                 let p = self.mk(K::Neu(Head::Proj(name, idx, sv), &[]), sv.open);
                 self.type_of(p)?
             }
@@ -616,17 +644,21 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             },
         };
         if closed {
-            self.t.infer_closed[mode].insert((e, sub), s);
+            self.t.infer_closed[mode].insert_hashed(hash.exact, (e, sub), s);
         } else {
-            self.t.infer_open[mode].insert((e, sub, env.key()), s);
+            // The original environment shares its key with evaluation.
+            // Trimming a binder's environment creates a separate key.
             if env.key() != raw.2 {
-                self.t.infer_open[mode].insert(raw, s);
+                self.t.infer_open[mode].insert((e, sub, env.key()), s);
             }
+            self.t.infer_open[mode].insert_hashed(hash.exact, raw, s);
             if proj {
                 stat!(self, proj_put);
-                self.t
-                    .infer_proj
-                    .insert((e, sub), Inferred { env, ty: s, mode });
+                self.t.infer_proj.insert_new(
+                    hash.projected,
+                    (e, sub),
+                    Inferred { env, ty: s, mode },
+                );
             }
         }
         Ok(t)
@@ -642,13 +674,14 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         sub: Sub<'t>,
         e: ExprPtr<'t>,
         mode: Mode,
+        h: u64,
     ) -> Option<Scoped<'t>> {
         stat!(self, proj_probe);
         let &Inferred {
             env: o,
             ty,
             mode: m,
-        } = self.t.infer_proj.probe(&(e, sub)).ok()?;
+        } = self.t.infer_proj.find(h, &(e, sub))?;
         if m == Mode::Only && mode == Mode::Check {
             return None;
         }
