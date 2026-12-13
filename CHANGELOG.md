@@ -1,21 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.4.8 (2026-12-13)
 
+- Raise the default worker session size to 192 MiB.
+- Shrink values to 64 bytes and closures to 32.
+- Allocate neutrals and their arguments together.
+- Intern neutrals with one table lookup.
 - Fuse consecutive Pi instantiations on first use.
 - Reuse cached weak-head forms in conversion.
 - Reuse proven equalities in nested applications.
+- Reuse inferred domains, let values and projections.
 - Share argument hashes across inference and evaluation.
-- Look up bound arguments once.
-- Hash arguments while evaluating short spines.
-- Intern neutrals with one table lookup.
 - Skip unused bindings and batch lambda arguments.
-- Share hashes across evaluation cache lookups.
-- Reuse inferred inputs for domains, lets and projections.
-- Carry lookup hashes through inference misses.
-- Allocate neutrals and their arguments together.
-- Pack the closure flag to shrink values to 64 bytes.
-- Raise the default worker session size to 192 MiB.
 - Substitute short universe lists on the stack.
 
 ## 0.4.7 (2026-12-06)
