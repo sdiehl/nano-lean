@@ -186,6 +186,61 @@ fn deep_term_declines_instead_of_overflowing() {
 }
 
 #[test]
+fn fused_pi_spine_checks_dependent_domains() {
+    use tables::Mode;
+    use value::{Env, key};
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    // f : (A : Sort 2) -> A -> A -> A. The last argument must still
+    // be checked against A even though the result ignores it.
+    for (probe, bad) in [(false, false), (true, false), (false, true)] {
+        let local = Arena::new();
+        let mut vc = Vc::new(&store, &local, Limits::default());
+        let id = vc.id;
+        let z = vc.ctx.zero();
+        let one = vc.ctx.succ(z);
+        let two = vc.ctx.succ(one);
+        let prop = vc.ctx.sort(z);
+        let ty = vc.ctx.sort(one);
+        let universe = vc.ctx.sort(two);
+        let v0 = vc.ctx.var(0);
+        let v1 = vc.ctx.var(1);
+        let v2 = vc.ctx.var(2);
+        let tail = vc.ctx.pi(v1, v2);
+        let body = vc.ctx.pi(v0, tail);
+        let pi = vc.ctx.pi(universe, body);
+        let ft = vc.eval(Env::EMPTY, id, pi).unwrap();
+        let f = vc.fresh_local(ft);
+        let env = vc.push(Env::EMPTY, f);
+        let expected = vc.eval(Env::EMPTY, id, ty).unwrap();
+        let app = vc.ctx.apps(v0, &[ty, prop, if bad { ty } else { prop }]);
+        vc.probe_outer = probe.then_some(vc.steps_left);
+        let result = vc.infer(env, id, app, Mode::Check);
+        if bad {
+            assert!(result.is_err());
+            assert_eq!(vc.failure().reason(), "application type mismatch");
+            continue;
+        }
+        assert!(std::ptr::eq(result.unwrap(), expected));
+        let k = (key(ft), key(expected));
+        // Audits recompute the application. Later probe entries can evict
+        // the first prefix from the direct-mapped table.
+        if !cfg!(feature = "memocheck") {
+            let fused = matches!(vc.t.insts.probe(&k), Ok(None));
+            assert_eq!(fused, !probe);
+        }
+        // A partial application needs an actual Pi, even after fusion.
+        let prefix = vc.apply(f, &[expected]).unwrap();
+        let actual = vc.type_of(prefix).unwrap();
+        assert!(matches!(actual.k, K::Pi(d, _) if std::ptr::eq(d, expected)));
+        assert!(vc.t.insts.probe(&k).unwrap().is_some());
+        let value = vc.eval(env, id, app).unwrap();
+        assert!(std::ptr::eq(vc.type_of(value).unwrap(), expected));
+    }
+}
+
+#[test]
 fn fx_at_matches_fx() {
     use tables::{FX_K, fx, fx_at};
     for k in [
@@ -195,5 +250,90 @@ fn fx_at_matches_fx() {
     ] {
         assert_eq!(fx_at(FX_K, &k), fx(&k));
         assert_eq!(fx_at(FX_K, &(k.0, k.1)), fx(&(k.0, k.1)));
+    }
+}
+
+#[test]
+fn conversion_reuses_current_reducts_and_nested_equalities() {
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let z = vc.ctx.zero();
+    let one = vc.ctx.succ(z);
+    let ty = vc.mk(K::Sort(one), false);
+    let prop = vc.mk(K::Sort(z), false);
+    let a = vc.local(ty, Some(prop));
+    let b = vc.local(ty, Some(prop));
+    vc.whnf(a).unwrap();
+    vc.whnf(b).unwrap();
+
+    // One step buys the initial conversion tick, but no further reductions.
+    let budget = vc.steps_left;
+    vc.steps_left = 1;
+    assert!(vc.def_eq(a, b).unwrap());
+    assert_eq!(vc.steps_left, 0);
+    vc.steps_left = budget;
+
+    // A stale reduct would incorrectly identify a fresh variable with Prop.
+    let other = vc.fresh_local(ty);
+    let stale = vc.memo_of(other);
+    stale.whnf.set(Some(prop));
+    stale.epoch.set(0);
+    assert!(!vc.def_eq(a, other).unwrap());
+
+    let t = vc.ctx.sort(one);
+    let pi = vc.ctx.pi(t, t);
+    let ft = vc.eval(Env::EMPTY, vc.id, pi).unwrap();
+    let f = vc.fresh_local(ft);
+    let fa = vc.apply(f, &[a]).unwrap();
+    let fb = vc.apply(f, &[b]).unwrap();
+    assert!(vc.def_eq(fa, fb).unwrap());
+    let left = vc.apply(f, &[fa]).unwrap();
+    let right = vc.apply(f, &[fb]).unwrap();
+    vc.steps_left = 1;
+    assert!(vc.def_eq(left, right).unwrap());
+    assert_eq!(vc.steps_left, 0);
+}
+
+#[test]
+fn checked_arguments_use_the_callers_environment() {
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = vc.id;
+    let one = vc.ctx.succ(vc.ctx.zero());
+    let ty = vc.ctx.sort(one);
+    let domain = vc.eval(Env::EMPTY, id, ty).unwrap();
+    let x = vc.ctx.var(0);
+    let g = vc.ctx.var(1);
+    let f = vc.ctx.var(2);
+    // f : (A : Type) -> A, g : Type -> Type. Check f x and f (g x)
+    // twice with different x, reusing the same open syntax.
+    let fty = vc.ctx.pi(ty, x);
+    let gty = vc.ctx.pi(ty, ty);
+    let ft = vc.eval(Env::EMPTY, id, fty).unwrap();
+    let gt = vc.eval(Env::EMPTY, id, gty).unwrap();
+    let fv = vc.fresh_local(ft);
+    let gv = vc.fresh_local(gt);
+    let env = vc.push(Env::EMPTY, fv);
+    let env = vc.push(env, gv);
+    let gx = vc.ctx.app(g, x);
+    let fx = vc.ctx.app(f, x);
+    let fgx = vc.ctx.app(f, gx);
+    for _ in 0..2 {
+        let xv = vc.fresh_local(domain);
+        let caller = vc.push(env, xv);
+        let expected = vc.apply(gv, &[xv]).unwrap();
+        let direct = vc.infer(caller, id, fx, Mode::Check).unwrap();
+        let compound = vc.infer(caller, id, fgx, Mode::Check).unwrap();
+        assert!(std::ptr::eq(direct, xv));
+        assert!(std::ptr::eq(compound, expected));
     }
 }

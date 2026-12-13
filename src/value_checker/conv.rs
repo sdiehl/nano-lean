@@ -99,7 +99,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         Ok(r)
     }
 
-    /// Bounded structural equality on hash-consed values. False means unknown.
+    /// Bounded congruence check on hash-consed values. False means unknown.
     #[inline(always)]
     fn same(&self, a: V<'t>, b: V<'t>, fuel: &mut u32) -> bool {
         ptr::eq(a, b) || self.same_apart(a, b, fuel)
@@ -125,7 +125,22 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                         }
                         _ => false,
                     }
-                    && xs.iter().zip(ys).all(|(x, y)| self.same(x, y, fuel))
+                    && xs.iter().zip(ys).all(|(&x, &y)| {
+                        if ptr::eq(x, y) {
+                            return true;
+                        }
+                        // Reuse proven argument equalities before walking nested spines.
+                        // A miss or a negative verdict leaves the normal comparison intact.
+                        if *fuel > 0
+                            && matches!(x.k, K::Neu(_, [_, ..]))
+                            && matches!(y.k, K::Neu(_, [_, ..]))
+                            && self.t.verdicts.get(key(x), key(y)) == Some(true)
+                        {
+                            *fuel -= 1;
+                            return true;
+                        }
+                        self.same_apart(x, y, fuel)
+                    })
             }
             (K::Pi(d, c), K::Pi(e, k)) => self.same(d, e, fuel) && self.same_clo(c, k, fuel),
             (K::Lam(d, c), K::Lam(e, k)) => {
@@ -166,6 +181,13 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 }
             }
         }
+    }
+
+    /// Matching cached reducts prove equality. Different ones are inconclusive.
+    #[inline]
+    fn cached_whnf_eq(&self, t: V<'t>, s: V<'t>) -> bool {
+        let reduced = |v| self.memo(v).and_then(|m| m.whnf.get()).unwrap_or(v);
+        !self.bypassed() && ptr::eq(reduced(t), reduced(s))
     }
 
     fn quick(&mut self, t: V<'t>, s: V<'t>) -> R<Option<bool>> {
@@ -248,6 +270,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         }
         // Reduction and lazy delta re-enter here directly, past `def_eq`'s guard.
         self.guard()?;
+        if self.cached_whnf_eq(t, s) {
+            return Ok(true);
+        }
         if let Some(bt) = self.names.bool_true
             && !t.open
             && matches!(s.k, K::Neu(Head::Const(n, _), []) if n == bt)

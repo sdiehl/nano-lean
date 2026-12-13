@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fuse consecutive Pi instantiations on first use.
+- Reuse cached weak-head forms in conversion.
+- Reuse proven equalities in nested applications.
+- Share argument hashes across inference and evaluation.
+- Look up bound arguments once.
+
 ## 0.4.7 (2026-12-06)
 
 - Fix eta for Prop structure majors.

@@ -10,6 +10,12 @@ use smallvec::SmallVec;
 use std::mem::MaybeUninit;
 use std::ptr;
 
+/// What inference already resolved if the codomain needs the argument's value.
+enum EvalInput<'t> {
+    Bound(V<'t>),
+    Compound(u64),
+}
+
 impl<'t, 'a: 't> Vc<'t, 'a> {
     pub(crate) fn ensure_sort(&mut self, t: V<'t>) -> R<LevelPtr<'t>> {
         if let K::Sort(l) = t.k {
@@ -73,22 +79,12 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 self.mk(K::Pi(d, Clo { typed: true, ..c }), v.open)
             }
             K::Neu(h, args) => {
-                let mut t = match h {
+                let t = match h {
                     Head::Local(_, ty, _) => ty,
                     Head::Const(n, ls) => self.const_type(n, ls)?,
                     Head::Proj(n, i, s) => self.proj_type(n, i, s)?,
                 };
-                for &a in args {
-                    let p = match t.k {
-                        K::Pi(..) => t,
-                        _ => self.whnf(t)?,
-                    };
-                    let K::Pi(_, c) = p.k else {
-                        reject!(self, "expected a function type")
-                    };
-                    t = self.inst_pi(p, c, a)?;
-                }
-                t
+                self.apply_type(t, args.iter().copied(), |_, x, _, _| Ok(x))?
             }
         };
         self.memo_of(v).ty.set(Some(t));
@@ -167,13 +163,8 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let s = self.infer(env, sub, ty, Mode::Check)?;
         self.ensure_sort(s)?;
         let dom = self.eval(env, sub, ty)?;
-        let at = self.infer(env, sub, a, Mode::Check)?;
-        ensure!(self, self.def_eq(at, dom)?, "application type mismatch");
-        let v = if !body.closed() && body.sup() & 1 != 0 {
-            Some(self.eval(env, sub, a)?)
-        } else {
-            None
-        };
+        let used = !body.closed() && body.sup() & 1 != 0;
+        let v = self.checked_arg(env, sub, a, dom, used)?;
         self.restoring_depth(|vc| {
             let x = vc.binder_local(dom);
             let env1 = vc.push(env, x);
@@ -185,6 +176,28 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         })
     }
 
+    /// Only evaluate after checking the domain, and only for a dependent result.
+    /// Across conversion we retain a value or hash, never a borrowed table entry.
+    #[inline(always)]
+    fn checked_arg(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        a: ExprPtr<'t>,
+        dom: V<'t>,
+        used: bool,
+    ) -> R<Option<V<'t>>> {
+        let (at, input) = self.infer_input(env, sub, a, Mode::Check)?;
+        ensure!(self, self.def_eq(at, dom)?, "application type mismatch");
+        if !used {
+            return Ok(None);
+        }
+        Ok(Some(match input {
+            EvalInput::Bound(v) => v,
+            EvalInput::Compound(h) => self.eval_hashed(env, sub, a, h)?,
+        }))
+    }
+
     pub(crate) fn infer(
         &mut self,
         env: Env<'t>,
@@ -192,56 +205,71 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         e: ExprPtr<'t>,
         mode: Mode,
     ) -> R<V<'t>> {
-        let t = self.infer_fast(env, sub, e, mode)?;
+        Ok(self.infer_input(env, sub, e, mode)?.0)
+    }
+
+    #[inline(always)]
+    fn infer_input(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        e: ExprPtr<'t>,
+        mode: Mode,
+    ) -> R<(V<'t>, EvalInput<'t>)> {
+        self.guard()?;
+        let (t, input) = if let Expr::Var { idx, .. } = *e {
+            let Some(v) = env.get(idx) else {
+                reject!(self, "unexpected bound variable")
+            };
+            let ty = match v.k {
+                K::Neu(Head::Local(_, ty, _), []) => ty,
+                _ => self.type_of(v)?,
+            };
+            (ty, EvalInput::Bound(v))
+        } else {
+            let h = self.expr_hash(env, sub, e);
+            (
+                self.infer_hashed(env, sub, e, mode, h)?,
+                EvalInput::Compound(h),
+            )
+        };
         #[cfg(feature = "memocheck")]
         self.audit_value("type", t, |c| {
             c.audit_bypass();
             c.infer_slow(env, sub, e, mode)
         });
-        Ok(t)
+        Ok((t, input))
     }
 
     /// Hits return from a frameless probe. Whatever calls out happens in `infer_slow`.
     #[inline(always)]
-    fn infer_fast(&mut self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>, mode: Mode) -> R<V<'t>> {
-        self.guard()?;
-        if let Expr::Var { idx, .. } = *e {
-            let Some(v) = env.get(idx) else {
-                reject!(self, "unexpected bound variable")
-            };
-            return match v.k {
-                K::Neu(Head::Local(_, ty, _), []) => Ok(ty),
-                _ => self.type_of(v),
-            };
-        }
-        if e.closed() {
-            if let Some(&Scoped { ty, uparams }) = self.t.infer_closed[Mode::Check].get(&(e, sub)) {
-                if uparams.is_empty() {
-                    stat!(self, closed_hit);
-                    return Ok(ty);
-                }
-                if uparams == self.uparams {
-                    stat!(self, closed_hit);
-                    self.scoped += 1;
-                    return Ok(ty);
-                }
-            }
+    fn infer_hashed(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        e: ExprPtr<'t>,
+        mode: Mode,
+        h: u64,
+    ) -> R<V<'t>> {
+        let closed = e.closed();
+        let raw = (e, sub, env.key());
+        let checked = if closed {
+            self.t.infer_closed[Mode::Check].probe_hashed(h, &(e, sub))
         } else {
-            let raw = (e, sub, env.key());
-            if let Some(&Scoped { ty, uparams }) = self.t.infer_open[Mode::Check].get(&raw) {
-                if uparams.is_empty() {
-                    return Ok(ty);
-                }
-                if uparams == self.uparams {
-                    self.scoped += 1;
-                    return Ok(ty);
-                }
-            }
-            if mode == Mode::Only
-                && let Some(h) = self.t.infer_open[Mode::Only].get(&raw)
-            {
-                return Ok(h.ty);
-            }
+            self.t.infer_open[Mode::Check].probe_hashed(h, &raw)
+        };
+        if let Ok(&Scoped { ty, uparams }) = checked
+            && (uparams.is_empty() || uparams == self.uparams)
+        {
+            stat!(self, closed_hit, closed);
+            self.scoped += u64::from(!uparams.is_empty());
+            return Ok(ty);
+        }
+        if !closed
+            && mode == Mode::Only
+            && let Ok(hit) = self.t.infer_open[Mode::Only].probe_hashed(h, &raw)
+        {
+            return Ok(hit.ty);
         }
         self.infer_slow(env, sub, e, mode)
     }
@@ -274,14 +302,42 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         args: &[ExprPtr<'t>],
         mode: Mode,
     ) -> R<V<'t>> {
-        let (mut ft, rest) = match *f {
+        let (ft, rest) = match *f {
             Expr::Lam { ty, body, .. } if mode == Mode::Check => {
                 let (&a, rest) = args.split_last().expect("an application has an argument");
                 (self.infer_redex(env, sub, ty, body, a)?, rest)
             }
             _ => (self.infer(env, sub, f, mode)?, args),
         };
-        for &a in rest.iter().rev() {
+        self.apply_type(ft, rest.iter().rev().copied(), |vc, a, d, c| {
+            let used = vc.uses_arg(c);
+            if mode == Mode::Check {
+                if !matches!(*a, Expr::Lam { .. }) || !matches!(d.k, K::Pi(..)) {
+                    return Ok(vc.checked_arg(env, sub, a, d, used)?.unwrap_or(vc.dummy));
+                }
+                ensure!(
+                    vc,
+                    vc.check_lam(env, sub, a, d)?,
+                    "application type mismatch"
+                );
+            }
+            if used {
+                vc.eval(env, sub, a)
+            } else {
+                Ok(vc.dummy)
+            }
+        })
+    }
+
+    /// Consume either syntax arguments (checking each domain) or already evaluated values.
+    #[inline(always)]
+    fn apply_type<A>(
+        &mut self,
+        mut ft: V<'t>,
+        mut args: impl ExactSizeIterator<Item = A>,
+        mut argument: impl FnMut(&mut Self, A, V<'t>, Clo<'t>) -> R<V<'t>>,
+    ) -> R<V<'t>> {
+        while let Some(a) = args.next() {
             let p = match ft.k {
                 K::Pi(..) => ft,
                 _ => self.whnf(ft)?,
@@ -289,21 +345,53 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             let K::Pi(d, c) = p.k else {
                 reject!(self, "expected a function type")
             };
-            if mode == Mode::Check {
-                let ok = if matches!(*a, Expr::Lam { .. }) && matches!(d.k, K::Pi(..)) {
-                    self.check_lam(env, sub, a, d)?
-                } else {
-                    let at = self.infer(env, sub, a, Mode::Check)?;
-                    self.def_eq(at, d)?
-                };
-                ensure!(self, ok, "application type mismatch");
+            let mut x = argument(self, a, d, c)?;
+            if c.typed {
+                ft = self.inst(c, x)?;
+                continue;
             }
-            let x = if self.uses_arg(c) {
-                self.eval(env, sub, a)?
+            let k = (key(p), key(x));
+            let h = fx(&k);
+            let cached = self.t.insts.find(h, &k).copied();
+            if let Some(Some(v)) = cached {
+                stat!(self, inst_hit);
+                #[cfg(feature = "memocheck")]
+                self.audit_value("instantiation", v, |vc| {
+                    vc.audit_bypass();
+                    vc.inst(c, x)
+                });
+                ft = v;
+                continue;
+            }
+            stat!(self, inst_miss);
+            // Fuse only a new prefix with at least two more arguments. A repeat
+            // earns a cached Pi, and bounded probes keep their original step costs.
+            if cached.is_none()
+                && args.len() >= 2
+                && self.probe_outer.is_none()
+                && matches!(*c.body, Expr::Pi { .. })
+            {
+                self.t.insts.insert_new(h, k, None);
+                let mut next = c;
+                while let Expr::Pi { ty, body, .. } = *next.body {
+                    let Some(a) = args.next() else { break };
+                    self.tick()?;
+                    // The next domain lives in the function's closure, whereas
+                    // the argument still lives in the caller's environment.
+                    let env = if next.body.closed() {
+                        Env::EMPTY
+                    } else {
+                        self.push(next.env, x)
+                    };
+                    let dom = self.eval(env, next.sub, ty)?;
+                    next = Clo { env, body, ..next };
+                    x = argument(self, a, dom, next)?;
+                }
+                ft = self.inst(next, x)?;
             } else {
-                self.dummy
-            };
-            ft = self.inst_pi(p, c, x)?;
+                ft = self.inst(c, x)?;
+                self.t.insts.insert_new(h, k, Some(ft));
+            }
         }
         Ok(ft)
     }
@@ -352,32 +440,6 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             self.t.checked.insert_new(h, k, uparams);
         }
         Ok(ok)
-    }
-
-    /// Instantiates the codomain of `p`, whose closure is `c`, memoized for untyped closures.
-    #[inline(always)]
-    fn inst_pi(&mut self, p: V<'t>, c: Clo<'t>, x: V<'t>) -> R<V<'t>> {
-        if c.typed {
-            return self.inst(c, x);
-        }
-        let k = (key(p), key(x));
-        match self.t.insts.probe(&k) {
-            Ok(&v) => {
-                stat!(self, inst_hit);
-                #[cfg(feature = "memocheck")]
-                self.audit_value("instantiation", v, |vc| {
-                    vc.audit_bypass();
-                    vc.inst(c, x)
-                });
-                Ok(v)
-            }
-            Err(h) => {
-                stat!(self, inst_miss);
-                let v = self.inst(c, x)?;
-                self.t.insts.insert_new(h, k, v);
-                Ok(v)
-            }
-        }
     }
 
     #[inline(never)]
@@ -602,7 +664,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     /// Whether a cached type's parameters are in scope, recording the dependence if it has one.
-    /// The frameless probes in `infer_fast` inline the two cheap cases of this.
+    /// The frameless probes in `infer_hashed` inline the two cheap cases of this.
     #[inline(always)]
     fn admit(&mut self, s: Scoped<'t>) -> bool {
         if !self.within(s.uparams) {

@@ -112,7 +112,7 @@ pub(super) struct Tables<'t> {
     pub(super) support: FxHashMap<ExprPtr<'t>, Option<&'t [u16]>>,
     pub(super) arg_support: FxHashMap<(NamePtr<'t>, usize), Rc<[bool]>>,
     /// Valid under any parameter list that includes the one recorded.
-    pub(super) infer_closed: ByMode<FxHashMap<(ExprPtr<'t>, Sub<'t>), Scoped<'t>>>,
+    pub(super) infer_closed: ByMode<Memo<(ExprPtr<'t>, Sub<'t>), Scoped<'t>>>,
     /// Keyed by environment identity, so a hit needs no comparison of slots.
     pub(super) infer_open: ByMode<Logged<(ExprPtr<'t>, Sub<'t>, usize), Scoped<'t>>>,
     /// Open applications by the environment they were evaluated in, matched on their support.
@@ -130,7 +130,8 @@ pub(super) struct Tables<'t> {
     /// Keyed by a nonzero address so a slot is four words, half a cache line.
     pub(super) envs: [Lossy<(NonZeroUsize, usize), Env<'t>, 16>; 2],
     /// Codomains by the Pi value and argument they instantiate.
-    pub(super) insts: Lossy<(usize, usize), V<'t>, 16>,
+    /// None marks a fused first visit, so a second visit materializes the result.
+    pub(super) insts: Lossy<(usize, usize), Option<V<'t>>, 16>,
     /// Trimmed environments by source and support mask.
     pub(super) prunes: Lossy<(usize, u32), Env<'t>, 12>,
     /// Lambdas already checked against a Pi value, with the parameters the check relied on.

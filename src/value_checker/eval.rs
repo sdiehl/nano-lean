@@ -94,24 +94,42 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         self.eval_compound(env, sub, e)
     }
 
-    /// Hits return from a frameless probe. The body's frame is paid only on a miss.
+    /// Inference and evaluation use the same key for a non-variable expression.
+    #[inline(always)]
+    pub(super) fn expr_hash(&self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>) -> u64 {
+        if e.closed() {
+            fx_at(self.fxk, &(e, sub))
+        } else {
+            fx_at(self.fxk, &(e, sub, env.key()))
+        }
+    }
+
     fn eval_compound(&mut self, env: Env<'t>, sub: Sub<'t>, e: ExprPtr<'t>) -> R<V<'t>> {
+        self.eval_hashed(env, sub, e, self.expr_hash(env, sub, e))
+    }
+
+    /// Hits return from a frameless probe. The body's frame is paid only on a miss.
+    #[inline]
+    pub(super) fn eval_hashed(
+        &mut self,
+        env: Env<'t>,
+        sub: Sub<'t>,
+        e: ExprPtr<'t>,
+        h: u64,
+    ) -> R<V<'t>> {
         let closed = e.closed();
         let env = if closed { Env::EMPTY } else { env };
-        // The open key extends the closed one, so both hashes share one multiply chain.
-        let hp = fx_at(self.fxk, &(e, sub));
-        let h = match if closed {
-            self.t.eval_closed.probe_hashed(hp, &(e, sub))
+        match if closed {
+            self.t.eval_closed.probe_hashed(h, &(e, sub))
         } else {
-            let k = (e, sub, env.key());
-            self.t.eval_memo.probe_hashed(fx_at(self.fxk, &k), &k)
+            self.t.eval_memo.probe_hashed(h, &(e, sub, env.key()))
         } {
             Ok(&v) => {
                 stat!(self, memo_hits);
                 #[cfg(feature = "memocheck")]
                 self.audit_value("evaluation", v, |c| {
                     c.audit_bypass();
-                    c.eval_miss(env, sub, e, closed, 0, 0)
+                    c.eval_miss(env, sub, e, closed, 0)
                 });
                 #[cfg(feature = "vstats")]
                 {
@@ -128,11 +146,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                         self.stats.hit_open += 1;
                     }
                 }
-                return Ok(v);
+                Ok(v)
             }
-            Err(h) => h,
-        };
-        self.eval_miss(env, sub, e, closed, h, hp)
+            Err(h) => self.eval_miss(env, sub, e, closed, h),
+        }
     }
 
     #[inline(never)]
@@ -143,7 +160,6 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         e: ExprPtr<'t>,
         closed: bool,
         h: u64,
-        hp: u64,
     ) -> R<V<'t>> {
         let audited = self.bypassed();
         #[cfg(feature = "memocheck")]
@@ -160,6 +176,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         }
         self.tick()?;
         let proj = !closed && !audited && matches!(*e, Expr::App { .. }) && e.sup() != 0;
+        let hp = if proj { fx_at(self.fxk, &(e, sub)) } else { 0 };
         if proj {
             stat!(self, eproj_probe);
             if let Some(&(o, v)) = self.t.eval_proj.find(hp, &(e, sub))
