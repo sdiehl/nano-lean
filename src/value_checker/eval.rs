@@ -215,7 +215,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 self.mk(K::Sort(l), false)
             }
             Expr::Const { name, levels, .. } => {
-                let ls = self.ctx.subst_levels(levels, sub.ks, sub.vs);
+                let ls = self.subst_levels(sub, levels);
                 self.mk(K::Neu(Head::Const(name, ls), &[]), false)
             }
             Expr::App { fun, arg, .. } => 'app: {
@@ -994,10 +994,9 @@ impl<'t> Vc<'t, '_> {
 
     #[inline]
     pub(super) fn subst_level(&mut self, sub: Sub<'t>, l: LevelPtr<'t>) -> LevelPtr<'t> {
-        if sub.is_id() {
-            l
-        } else {
-            self.ctx.subst_level(l, sub.ks, sub.vs)
+        match sub.0 {
+            Some(&(ks, vs)) => self.ctx.subst_level(l, ks, vs),
+            None => l,
         }
     }
 }

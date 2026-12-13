@@ -78,6 +78,7 @@ stats!(
     push_req,
     push_new,
     spine_req,
+    neu_front_hit,
     spine_new,
     spine_copied,
     beta_chain,
@@ -128,6 +129,8 @@ stats!(
     eproj_probe,
     eproj_hit,
     resets,
+    sub_req,
+    b_sub,
     b_val,
     b_spine,
     b_env,
@@ -182,10 +185,10 @@ impl Vc<'_, '_> {
             .collect();
         let s = &self.stats;
         let own = [
-            s.b_val, s.b_spine, s.b_env, s.b_frame, s.b_lazy, s.b_nat, s.b_sup,
+            s.b_val, s.b_spine, s.b_env, s.b_frame, s.b_lazy, s.b_nat, s.b_sup, s.b_sub,
         ];
         eprintln!(
-            "  bytes val {} spine {} env {} frame {} lazy {} nat {} sup {} rest {} headroom {}",
+            "  bytes val {} spine {} env {} frame {} lazy {} nat {} sup {} sub {} rest {} headroom {}",
             s.b_val,
             s.b_spine,
             s.b_env,
@@ -193,6 +196,7 @@ impl Vc<'_, '_> {
             s.b_lazy,
             s.b_nat,
             s.b_sup,
+            s.b_sub,
             self.used().saturating_sub(own.iter().sum::<u64>() as usize),
             self.ctx.arena.chunk_capacity()
         );

@@ -94,16 +94,40 @@ pub struct Lazy<'t> {
     pub val: Cell<Option<V<'t>>>,
 }
 
-/// Normalized so identity has one form.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Sub<'t> {
-    pub ks: LevelsPtr<'t>,
-    pub vs: LevelsPtr<'t>,
-}
+pub(super) type SubPair<'t> = (LevelsPtr<'t>, LevelsPtr<'t>);
+
+/// Nonidentity substitutions are interned for the session. Hash and compare
+/// the handle alone, without loading the two level lists.
+#[derive(Clone, Copy)]
+pub struct Sub<'t>(pub(super) Option<&'t SubPair<'t>>);
 
 impl Sub<'_> {
+    pub const ID: Self = Self(None);
+
+    #[inline]
     pub fn is_id(self) -> bool {
-        self.ks.is_empty()
+        self.0.is_none()
+    }
+
+    #[inline]
+    fn key(self) -> usize {
+        self.0.map_or(0, |p| std::ptr::from_ref(p).addr())
+    }
+}
+
+impl PartialEq for Sub<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Sub<'_> {}
+
+impl std::hash::Hash for Sub<'_> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_usize(self.key());
     }
 }
 
@@ -280,5 +304,7 @@ pub fn addr(v: V<'_>) -> NonZeroUsize {
 
 const _: () = assert!(size_of::<EnvObj<'_>>() == 32);
 
-const _: () = assert!(size_of::<Clo<'_>>() == 32);
-const _: () = assert!(size_of::<Val<'_>>() == 64);
+const _: () = assert!(size_of::<Sub<'_>>() == 8);
+const _: () = assert!(size_of::<Clo<'_>>() == 24);
+const _: () = assert!(size_of::<Lazy<'_>>() == 32);
+const _: () = assert!(size_of::<Val<'_>>() == 56);

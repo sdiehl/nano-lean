@@ -1,5 +1,5 @@
 use super::intern::Ptrs;
-use super::value::{Env, Lazy, Sub, V, Val};
+use super::value::{Env, Lazy, Sub, SubPair, V, Val};
 use crate::term::FxHashMap;
 use crate::term::ptr::{ExprPtr, LevelsPtr, NamePtr};
 use hashbrown::HashTable;
@@ -104,6 +104,7 @@ pub(super) struct Inferred<'t> {
 pub(super) struct Tables<'t> {
     pub(super) conv_locals: Logged<(usize, usize), V<'t>>,
     pub(super) eval_memo: Lossy<(ExprPtr<'t>, Sub<'t>, usize), V<'t>, 16>,
+    pub(super) subs: Set<'t, SubPair<'t>>,
     pub(super) eval_closed: Memo<(ExprPtr<'t>, Sub<'t>), V<'t>>,
     pub(super) delta: FxHashMap<(NamePtr<'t>, LevelsPtr<'t>), (V<'t>, Hot)>,
     pub(super) derived: Derived<'t>,
@@ -127,6 +128,9 @@ pub(super) struct Tables<'t> {
     pub(super) hc: [Set<'t, Val<'t>>; 2],
     /// Neutrals with their hashes, so a rehash never walks a spine.
     pub(super) neus: HashTable<(u64, V<'t>)>,
+    /// Recent entries in `neus`. Eviction never removes a canonical value.
+    #[cfg(feature = "neutral-cache")]
+    pub(super) neu_front: Vec<Option<(u64, V<'t>)>>,
     /// Keyed by a nonzero address so a slot is four words, half a cache line.
     pub(super) envs: [Lossy<(NonZeroUsize, usize), Env<'t>, 16>; 2],
     /// Codomains by the Pi value and argument they instantiate.
@@ -166,6 +170,7 @@ impl<'t> Tables<'t> {
             lazies,
             conv_locals: _,
             eval_memo: _,
+            subs: _,
             eval_closed: _,
             delta: _,
             derived: _,
@@ -180,6 +185,8 @@ impl<'t> Tables<'t> {
             verdicts: _,
             hc: _,
             neus: _,
+            #[cfg(feature = "neutral-cache")]
+                neu_front: _,
             envs: _,
             insts: _,
             prunes: _,
@@ -211,6 +218,7 @@ impl Tables<'_> {
         let Tables {
             conv_locals,
             eval_memo,
+            subs,
             eval_closed,
             delta,
             derived,
@@ -226,6 +234,8 @@ impl Tables<'_> {
             fail_cache,
             hc,
             neus,
+            #[cfg(feature = "neutral-cache")]
+            neu_front,
             envs,
             insts,
             prunes,
@@ -253,6 +263,7 @@ impl Tables<'_> {
         verdicts.empty(keep);
         fail_cache.empty(keep);
         conv_locals.empty(keep);
+        subs.empty(keep);
         eval_memo.empty(keep);
         infer_open.0.iter_mut().for_each(|l| l.empty(keep));
         hc.iter_mut().for_each(|l| l.empty(keep));
@@ -264,6 +275,8 @@ impl Tables<'_> {
         eval_proj.empty(keep);
         frames.iter_mut().for_each(|l| l.empty(keep));
         lazies.iter_mut().for_each(|l| l.empty(keep));
+        #[cfg(feature = "neutral-cache")]
+        neu_front.clear();
         if neus.len() > keep {
             *neus = Default::default();
         } else if !neus.is_empty() {
@@ -825,6 +838,16 @@ impl<K, V, S> Footprint for std::collections::HashMap<K, V, S> {
     }
 }
 
+#[cfg(all(feature = "vstats", feature = "neutral-cache"))]
+impl<T> Footprint for Vec<Option<T>> {
+    fn footprint(&self) -> (usize, usize) {
+        (
+            self.iter().flatten().count(),
+            self.capacity() * size_of::<Option<T>>(),
+        )
+    }
+}
+
 #[cfg(feature = "vstats")]
 impl<T> Footprint for HashTable<T> {
     fn footprint(&self) -> (usize, usize) {
@@ -839,6 +862,7 @@ impl Tables<'_> {
         let Tables {
             conv_locals,
             eval_memo,
+            subs,
             eval_closed,
             delta,
             derived: _,
@@ -854,6 +878,8 @@ impl Tables<'_> {
             fail_cache,
             hc,
             neus,
+            #[cfg(feature = "neutral-cache")]
+            neu_front,
             envs,
             insts,
             prunes,
@@ -863,13 +889,14 @@ impl Tables<'_> {
             nats,
         } = self;
         macro_rules! rows {
-            ($($n:literal $f:expr),* $(,)?) => {
-                vec![$({ let (l, b) = $f.footprint(); ($n, l, b) }),*]
+            ($($(#[$attr:meta])* $n:literal $f:expr),* $(,)?) => {
+                vec![$($(#[$attr])* { let (l, b) = $f.footprint(); ($n, l, b) }),*]
             };
         }
         rows!(
             "conv_locals" conv_locals,
             "eval_memo" eval_memo,
+            "subs" subs,
             "eval_closed" eval_closed,
             "delta" delta,
             "const_ty" const_ty,
@@ -887,6 +914,8 @@ impl Tables<'_> {
             "hc_closed" hc[0],
             "hc_open" hc[1],
             "neus" neus,
+            #[cfg(feature = "neutral-cache")]
+            "neu_front" neu_front,
             "envs_closed" envs[0],
             "envs_open" envs[1],
             "insts" insts,

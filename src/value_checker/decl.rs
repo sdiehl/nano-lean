@@ -46,7 +46,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn check_type(&mut self, ty: ExprPtr<'t>) -> R<LevelPtr<'t>> {
-        let id = self.id;
+        let id = Sub::ID;
         let s = self.infer(Env::EMPTY, id, ty, Mode::Check)?;
         self.ensure_sort(s)
     }
@@ -55,7 +55,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     fn check_telescope(&mut self, ty: ExprPtr<'t>) -> R<LevelPtr<'t>> {
         if !ty.closed()
             || !matches!(*ty, Expr::Pi { .. })
-            || self.t.infer_closed[Mode::Check].contains_key(&(ty, self.id))
+            || self.t.infer_closed[Mode::Check].contains_key(&(ty, Sub::ID))
         {
             return self.check_type(ty);
         }
@@ -63,7 +63,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn check_telescope_in(&mut self, ty: ExprPtr<'t>) -> R<LevelPtr<'t>> {
-        let id = self.id;
+        let id = Sub::ID;
         let mark = self.scoped;
         let (mut env, mut e) = (Env::EMPTY, ty);
         let mut sorts = SmallVec::<[LevelPtr<'t>; 8]>::new();
@@ -96,7 +96,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn check_value_in(&mut self, mut v: ExprPtr<'t>, mut ty: ExprPtr<'t>) -> R<()> {
-        let id = self.id;
+        let id = Sub::ID;
         let mut env = Env::EMPTY;
         let mut doms = SmallVec::<[(V<'t>, Env<'t>, ExprPtr<'t>); 8]>::new();
         while let (
@@ -139,7 +139,7 @@ pub(crate) enum RecCheck<'t> {
 
 impl<'t, 'a: 't> Vc<'t, 'a> {
     fn check_ctor_in(&mut self, ty: ExprPtr<'t>, np: u16, bound: LevelPtr<'t>) -> R<()> {
-        let id = self.id;
+        let id = Sub::ID;
         let (mut env, mut e, mut k) = (Env::EMPTY, ty, 0);
         while let Expr::Pi { ty: b, body, .. } = *e {
             self.tick()?;
@@ -164,7 +164,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn rec_check(&mut self, c: RecCheck<'t>) -> R<()> {
-        let id = self.id;
+        let id = Sub::ID;
         match c {
             RecCheck::Sort(ty) => {
                 self.check_type(ty)?;
@@ -227,8 +227,7 @@ impl<'t, 'a: 't> RecChecker<'t, 'a> {
             .0
             .get_or_insert_with(|| Vc::new(ctx.store, ctx.arena, limits));
         swap(&mut vc.ctx, ctx);
-        let e = vc.ctx.levels(&[]);
-        vc.id = Sub { ks: e, vs: e };
+        vc.empty_levels = vc.ctx.levels(&[]);
         vc.steps_left = *steps;
         vc.uparams = uparams;
         vc.included.clear();

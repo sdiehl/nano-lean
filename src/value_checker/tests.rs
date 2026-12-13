@@ -197,7 +197,7 @@ fn fused_pi_spine_checks_dependent_domains() {
     for (probe, bad) in [(false, false), (true, false), (false, true)] {
         let local = Arena::new();
         let mut vc = Vc::new(&store, &local, Limits::default());
-        let id = vc.id;
+        let id = Sub::ID;
         let z = vc.ctx.zero();
         let one = vc.ctx.succ(z);
         let two = vc.ctx.succ(one);
@@ -237,6 +237,127 @@ fn fused_pi_spine_checks_dependent_domains() {
         assert!(vc.t.insts.probe(&k).unwrap().is_some());
         let value = vc.eval(env, id, app).unwrap();
         assert!(std::ptr::eq(vc.type_of(value).unwrap(), expected));
+    }
+}
+
+#[test]
+fn closed_prefix_checks_the_dependent_suffix_in_order() {
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    vc.limit = store.declars.len() as u32;
+    let id = Sub::ID;
+    let z = vc.ctx.zero();
+    let one = vc.ctx.succ(z);
+    let levels = vc.ctx.levels(&[one, one]);
+    let name = vc.ctx.str1("chooseLeft");
+    let f = vc.ctx.konst(name, levels);
+    let prop = vc.ctx.sort(z);
+    let prefix = vc.ctx.app(f, prop);
+    // chooseLeft Prop : (B : Type) -> Prop -> B -> Prop
+    let ty = vc.ctx.sort(one);
+    let domain = vc.eval(Env::EMPTY, id, ty).unwrap();
+    let expected = vc.eval(Env::EMPTY, id, prop).unwrap();
+    let b_ty = vc.fresh_local(domain);
+    let p = vc.fresh_local(expected);
+    let b = vc.fresh_local(b_ty);
+    let env = vc.push(Env::EMPTY, b_ty);
+    let env = vc.push(env, p);
+    let env = vc.push(env, b);
+    let v2 = vc.ctx.var(2);
+    let v1 = vc.ctx.var(1);
+    let v0 = vc.ctx.var(0);
+    let app = vc.ctx.apps(prefix, &[v2, v1, v0]);
+    let result = vc.infer(env, id, app, Mode::Check).unwrap();
+    assert!(std::ptr::eq(result, expected));
+    assert_eq!(
+        vc.t.infer_closed[Mode::Check].get(&(prefix, id)).is_some(),
+        cfg!(feature = "closed-prefix")
+    );
+
+    // The result ignores the last argument, but it must still inhabit B.
+    let bad = vc.ctx.apps(prefix, &[v2, v1, v1]);
+    vc.infer(env, id, bad, Mode::Only).unwrap();
+    assert!(vc.infer(env, id, bad, Mode::Check).is_err());
+    assert_eq!(vc.failure().reason(), "application type mismatch");
+}
+
+#[test]
+fn closed_prefix_respects_universe_scope_and_probes() {
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    vc.limit = store.declars.len() as u32;
+    let id = Sub::ID;
+    let name = vc.ctx.str1("u");
+    let u = vc.ctx.param(name);
+    vc.uparams = vc.ctx.levels(&[u]);
+    let succ = vc.ctx.succ(u);
+    let levels = vc.ctx.levels(&[succ]);
+    let name = vc.ctx.str1("identity");
+    let f = vc.ctx.konst(name, levels);
+    let sort = vc.ctx.sort(u);
+    let prefix = vc.ctx.app(f, sort);
+    let ty = vc.eval(Env::EMPTY, id, sort).unwrap();
+    let x = vc.ctx.var(0);
+    let app = vc.ctx.app(prefix, x);
+    for probe in [true, false] {
+        let v = vc.fresh_local(ty);
+        let env = vc.push(Env::EMPTY, v);
+        vc.probe_outer = probe.then_some(vc.steps_left);
+        vc.infer(env, id, app, Mode::Check).unwrap();
+        // Audits recompute the application outside the probe.
+        if !cfg!(feature = "memocheck") {
+            assert_eq!(
+                vc.t.infer_closed[Mode::Check].get(&(prefix, id)).is_some(),
+                cfg!(feature = "closed-prefix") && !probe
+            );
+        }
+    }
+    vc.uparams = vc.empty_levels;
+    vc.included.clear();
+    let v = vc.fresh_local(ty);
+    let env = vc.push(Env::EMPTY, v);
+    assert!(vc.infer(env, id, app, Mode::Check).is_err());
+    assert_eq!(vc.failure().reason(), "undeclared universe parameter");
+}
+
+#[test]
+fn closed_lambda_prefix_handles_short_and_wide_suffixes() {
+    use eval::SPINE;
+    use tables::Mode;
+    use value::Env;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let id = Sub::ID;
+    let z = vc.ctx.zero();
+    let one = vc.ctx.succ(z);
+    let ty = vc.ctx.sort(one);
+    let prop = vc.ctx.sort(z);
+    let expected = vc.eval(Env::EMPTY, id, ty).unwrap();
+    let v = vc.fresh_local(expected);
+    let env = vc.push(Env::EMPTY, v);
+    let x = vc.ctx.var(0);
+    for n in [1, SPINE, SPINE + 1] {
+        let mut f = x;
+        for _ in 0..=n {
+            f = vc.ctx.lam(ty, f);
+        }
+        let prefix = vc.ctx.app(f, prop);
+        let app = vc.ctx.apps(prefix, &vec![x; n]);
+        let result = vc.infer(env, id, app, Mode::Check).unwrap();
+        assert!(std::ptr::eq(result, expected));
     }
 }
 
@@ -286,7 +407,7 @@ fn conversion_reuses_current_reducts_and_nested_equalities() {
 
     let t = vc.ctx.sort(one);
     let pi = vc.ctx.pi(t, t);
-    let ft = vc.eval(Env::EMPTY, vc.id, pi).unwrap();
+    let ft = vc.eval(Env::EMPTY, Sub::ID, pi).unwrap();
     let f = vc.fresh_local(ft);
     let fa = vc.apply(f, &[a]).unwrap();
     let fb = vc.apply(f, &[b]).unwrap();
@@ -307,7 +428,7 @@ fn checked_arguments_use_the_callers_environment() {
     let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
-    let id = vc.id;
+    let id = Sub::ID;
     let one = vc.ctx.succ(vc.ctx.zero());
     let ty = vc.ctx.sort(one);
     let domain = vc.eval(Env::EMPTY, id, ty).unwrap();
@@ -347,9 +468,9 @@ fn evaluated_spines_share_values_with_split_applications() {
     let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
-    let id = vc.id;
+    let id = Sub::ID;
     let name = vc.ctx.str1("f");
-    let constant = vc.ctx.konst(name, id.ks);
+    let constant = vc.ctx.konst(name, vc.empty_levels);
     let var = vc.ctx.var(0);
     let prop = vc.ctx.sort(vc.ctx.zero());
     let family = vc.fresh_local(vc.dummy);
@@ -385,7 +506,7 @@ fn evaluating_a_lambda_spine_applies_the_remaining_arguments() {
     let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
-    let id = vc.id;
+    let id = Sub::ID;
     let var = vc.ctx.var(0);
     let prop = vc.ctx.sort(vc.ctx.zero());
     let f = vc.fresh_local(vc.dummy);
@@ -396,6 +517,48 @@ fn evaluating_a_lambda_spine_applies_the_remaining_arguments() {
     let p = vc.eval(env, id, prop).unwrap();
     let expected = vc.apply(f, &[p, f]).unwrap();
     assert!(std::ptr::eq(actual, expected));
+}
+
+#[test]
+fn substitution_handles_are_canonical_until_recycle() {
+    use tables::{fx, fx_at};
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let u = vc.ctx.str1("u");
+    let v = vc.ctx.str1("v");
+    let u = vc.ctx.param(u);
+    let v = vc.ctx.param(v);
+    let us = vc.ctx.levels(&[u]);
+    let vs = vc.ctx.levels(&[v]);
+    let z = vc.ctx.zero();
+    let zs = vc.ctx.levels(&[z]);
+    assert!(vc.sub(vc.empty_levels, vc.empty_levels) == Sub::ID);
+    assert!(vc.sub(us, us) == Sub::ID);
+    let first = vc.sub(us, zs);
+    assert!(first != Sub::ID);
+    assert!(first != vc.sub(vs, zs));
+    assert!(first != vc.sub(us, vs));
+    let mut l = z;
+    for _ in 0..128 {
+        l = vc.ctx.succ(l);
+        let ls = vc.ctx.levels(&[l]);
+        vc.sub(us, ls);
+    }
+    assert!(first == vc.sub(us, zs));
+    // A later declaration in this session still uses the original handle.
+    let saved = vc.t.durable();
+    vc.t.absorb(saved);
+    assert!(first == vc.sub(us, zs));
+    assert_eq!(fx_at(vc.fxk, &first), fx(&first));
+    assert_eq!(vc.subst_level(first, u), z);
+    assert_eq!(vc.subst_level(first, v), v);
+    assert_eq!(vc.subst_levels(first, us), zs);
+    let pair = (us, zs);
+    let spare = std::mem::take(&mut vc.t).recycle().revive();
+    assert!(spare.subs.find(fx(&pair), |p| *p == pair).is_none());
 }
 
 #[test]
@@ -419,8 +582,8 @@ fn neutral_spines_distinguish_universe_substitutions() {
     let generic = vc.ctx.app(poly, p);
     let concrete = vc.ctx.app(mono, p);
     let x = vc.eval(Env::EMPTY, sub, generic).unwrap();
-    let y = vc.eval(Env::EMPTY, vc.id, concrete).unwrap();
-    let other = vc.eval(Env::EMPTY, vc.id, generic).unwrap();
+    let y = vc.eval(Env::EMPTY, Sub::ID, concrete).unwrap();
+    let other = vc.eval(Env::EMPTY, Sub::ID, generic).unwrap();
     assert!(std::ptr::eq(x, y));
     assert!(!std::ptr::eq(x, other));
 }
@@ -434,7 +597,7 @@ fn beta_frames_keep_binder_order_and_captures() {
     let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
-    let id = vc.id;
+    let id = Sub::ID;
     let prop = vc.ctx.sort(vc.ctx.zero());
     let outer = vc.fresh_local(vc.dummy);
     let env = vc.push(Env::EMPTY, outer);
@@ -482,7 +645,7 @@ fn instantiation_distinguishes_a_variable_from_its_type() {
     let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
-    let id = vc.id;
+    let id = Sub::ID;
     let prop = vc.ctx.sort(vc.ctx.zero());
     let ty = vc.eval(Env::EMPTY, id, prop).unwrap();
     let x = vc.fresh_local(ty);
@@ -551,7 +714,7 @@ fn dependent_argument_reuses_only_computed_values() {
     ] {
         let local = Arena::new();
         let mut vc = Vc::new(&store, &local, Limits::default());
-        let id = vc.id;
+        let id = Sub::ID;
         let z = vc.ctx.zero();
         let one = vc.ctx.succ(z);
         let two = vc.ctx.succ(one);
@@ -601,7 +764,7 @@ fn repeated_arguments_recheck_the_domain_and_universe_scope() {
     for change_scope in [false, true] {
         let local = Arena::new();
         let mut vc = Vc::new(&store, &local, Limits::default());
-        let id = vc.id;
+        let id = Sub::ID;
         let name = vc.ctx.str1("u");
         let u = vc.ctx.param(name);
         vc.uparams = vc.ctx.levels(&[u]);
@@ -632,7 +795,7 @@ fn repeated_arguments_recheck_the_domain_and_universe_scope() {
         let second = vc.ctx.app(other, inner);
         vc.infer(env, id, first, Mode::Check).unwrap();
         if change_scope {
-            vc.uparams = id.ks;
+            vc.uparams = vc.empty_levels;
             vc.included.clear();
         }
         assert!(vc.infer(env, id, second, Mode::Check).is_err());
@@ -654,7 +817,7 @@ fn binder_domains_share_inputs_only_in_the_callers_environment() {
     let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
-    let id = vc.id;
+    let id = Sub::ID;
     let one = vc.ctx.succ(vc.ctx.zero());
     let ty = vc.ctx.sort(one);
     let tv = vc.eval(Env::EMPTY, id, ty).unwrap();
@@ -678,6 +841,39 @@ fn binder_domains_share_inputs_only_in_the_callers_environment() {
     assert_eq!(vc.failure().reason(), "let value type mismatch");
 }
 
+#[cfg(feature = "neutral-cache")]
+#[test]
+fn neutral_cache_collisions_preserve_canonical_values() {
+    use intern::SpineHash;
+
+    let arena = Arena::new();
+    let store = import_bytes(&arena, include_bytes!("../../tests/fixtures/smoke.ndjson")).unwrap();
+    let local = Arena::new();
+    let mut vc = Vc::new(&store, &local, Limits::default());
+    let f = Head::Const(vc.ctx.str1("f"), vc.empty_levels);
+    let g = Head::Const(vc.ctx.str1("g"), vc.empty_levels);
+    let x = vc.fresh_local(vc.dummy);
+    let y = vc.fresh_local(vc.dummy);
+
+    // Force both the front slot and the full hash to collide.
+    let a = vc.neu_hashed(f, &[x], &[y], SpineHash::default());
+    let hit = vc.neu_hashed(f, &[], &[x, y], SpineHash::default());
+    assert!(std::ptr::eq(a, hit));
+    #[cfg(feature = "vstats")]
+    assert_eq!(vc.stats.neu_front_hit, 1);
+    let b = vc.neu_hashed(g, &[x], &[y], SpineHash::default());
+    let c = vc.neu_hashed(g, &[y], &[x], SpineHash::default());
+    assert!(!std::ptr::eq(a, b));
+    assert!(!std::ptr::eq(b, c));
+    let again = vc.neu_hashed(f, &[x, y], &[], SpineHash::default());
+    assert!(std::ptr::eq(a, again));
+    assert_eq!(vc.t.neus.len(), 3);
+
+    let spare = std::mem::take(&mut vc.t).recycle().revive();
+    assert!(spare.neu_front.is_empty());
+    assert!(spare.neus.is_empty());
+}
+
 #[test]
 fn neutral_spines_own_both_slices_and_survive_arena_growth() {
     use value::{K, Val, key};
@@ -687,7 +883,7 @@ fn neutral_spines_own_both_slices_and_survive_arena_growth() {
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
     let name = vc.ctx.str1("f");
-    let head = Head::Const(name, vc.id.ks);
+    let head = Head::Const(name, vc.empty_levels);
     let x = vc.fresh_local(vc.dummy);
     let y = vc.fresh_local(vc.dummy);
     let mut saved = Vec::new();
@@ -751,7 +947,7 @@ fn closure_tag_preserves_expression_metadata() {
     assert_eq!(both.meta(), u16::MAX);
     for body in [prop, deep, free, both] {
         for typed in [false, true] {
-            let c = Clo::new(Env::EMPTY, vc.id, body, typed);
+            let c = Clo::new(Env::EMPTY, Sub::ID, body, typed);
             assert_eq!(c.typed(), typed);
             assert_eq!(c.body(), body);
             assert!(std::ptr::eq(c.body().as_ref(), body.as_ref()));
@@ -769,11 +965,11 @@ fn closure_tag_distinguishes_interned_pi_values() {
     let mut vc = Vc::new(&store, &local, Limits::default());
     let one = vc.ctx.succ(vc.ctx.zero());
     let ty = vc.ctx.sort(one);
-    let d = vc.eval(Env::EMPTY, vc.id, ty).unwrap();
+    let d = vc.eval(Env::EMPTY, Sub::ID, ty).unwrap();
     let body = vc.ctx.var(0);
     // On a local A : Type, one codomain returns A and the other returns Type.
-    let direct = Clo::new(Env::EMPTY, vc.id, body, false);
-    let typed = Clo::new(Env::EMPTY, vc.id, body, true);
+    let direct = Clo::new(Env::EMPTY, Sub::ID, body, false);
+    let typed = Clo::new(Env::EMPTY, Sub::ID, body, true);
     let p = vc.mk_pi(d, direct, false);
     let q = vc.mk_pi(d, typed, false);
     assert!(std::ptr::eq(p, vc.mk_pi(d, direct, false)));

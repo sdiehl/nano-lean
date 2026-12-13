@@ -90,7 +90,7 @@ struct Vc<'t, 'a: 't> {
     /// Bumped whenever a check depends on the universe parameters in scope.
     scoped: u64,
     included: SmallVec<[(LevelsPtr<'t>, bool); 4]>,
-    id: Sub<'t>,
+    empty_levels: LevelsPtr<'t>,
     dummy: V<'t>,
     fxk: u64,
     t: Tables<'t>,
@@ -135,7 +135,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             depth: 0,
             scoped: 0,
             included: SmallVec::new(),
-            id: Sub { ks: e, vs: e },
+            empty_levels: e,
             dummy,
             fxk: tables::FX_K,
             t: POOL
@@ -290,11 +290,27 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         Ok(r)
     }
 
-    pub(crate) fn sub(&self, ks: LevelsPtr<'t>, vs: LevelsPtr<'t>) -> Sub<'t> {
+    pub(crate) fn sub(&mut self, ks: LevelsPtr<'t>, vs: LevelsPtr<'t>) -> Sub<'t> {
         if ks.is_empty() || ks == vs {
-            self.id
-        } else {
-            Sub { ks, vs }
+            return Sub::ID;
+        }
+        stat!(self, sub_req);
+        let pair = (ks, vs);
+        let h = tables::fx_at(self.fxk, &pair);
+        if let Some(p) = self.t.subs.find(h, |p| *p == pair) {
+            return Sub(Some(p));
+        }
+        let p = self.ctx.arena.alloc(pair);
+        stat!(self, b_sub, size_of_val(p));
+        self.t.subs.insert(h, p);
+        Sub(Some(p))
+    }
+
+    #[inline]
+    fn subst_levels(&mut self, sub: Sub<'t>, levels: LevelsPtr<'t>) -> LevelsPtr<'t> {
+        match sub.0 {
+            Some(&(ks, vs)) => self.ctx.subst_levels(levels, ks, vs),
+            None => levels,
         }
     }
 

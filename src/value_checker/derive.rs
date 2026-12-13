@@ -267,7 +267,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                     self.names.nat_succ
                 };
                 let Some(c) = c else { return Ok(None) };
-                (c, self.id.ks, &[][..])
+                (c, self.empty_levels, &[][..])
             }
             K::Neu(Head::Const(c, ls), args) => (c, ls, args),
             _ => return Ok(None),

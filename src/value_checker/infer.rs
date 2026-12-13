@@ -565,11 +565,17 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                         self.check_level(l)?;
                     }
                 }
-                let ls = self.ctx.subst_levels(levels, sub.ks, sub.vs);
+                let ls = self.subst_levels(sub, levels);
                 self.const_type(name, ls)?
             }
             Expr::App { .. } => 'app: {
                 let mut args = [MaybeUninit::<ExprPtr<'t>>::uninit(); SPINE];
+                // Infer the longest closed prefix through the usual checked cache.
+                // Its own spine is closed, so this splits at most once per application.
+                let split = cfg!(feature = "closed-prefix")
+                    && !closed
+                    && mode == Mode::Check
+                    && self.probe_outer.is_none();
                 let mut n = 0;
                 let mut f = e;
                 while let Expr::App { fun, arg, .. } = *f {
@@ -579,6 +585,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                     args[n].write(arg);
                     n += 1;
                     f = fun;
+                    if split && f.closed() {
+                        break;
+                    }
                 }
                 // SAFETY: the walk above wrote the first `n` arguments.
                 let args = unsafe { &*(ptr::from_ref(&args[..n]) as *const [ExprPtr<'t>]) };

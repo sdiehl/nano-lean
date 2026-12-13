@@ -224,9 +224,32 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 && matches!(v.k, K::Neu(g, a) if a.len() == n && head_eq(g, h)
                 && Ptrs::new(&a[..m]) == Ptrs::new(sp) && Ptrs::new(&a[m..]) == Ptrs::new(rest))
         };
+        #[cfg(feature = "neutral-cache")]
+        let slot = {
+            const SLOTS: usize = 1 << 12;
+            // Reuse the spine hash and the same exact comparison on both paths.
+            let front = &mut self.t.neu_front;
+            if front.is_empty() {
+                front.resize(SLOTS, None);
+            }
+            let slot = &mut front[hash as usize & (SLOTS - 1)];
+            if let Some(pair) = slot.as_ref()
+                && same(pair)
+            {
+                let v = pair.1;
+                stat!(self, neu_front_hit);
+                stat!(self, if v.open => neu_open_hit, neu_closed_hit);
+                return v;
+            }
+            slot
+        };
         let vacant = match self.t.neus.entry(hash, same, |&(g, _)| g) {
             Entry::Occupied(entry) => {
                 let v = entry.get().1;
+                #[cfg(feature = "neutral-cache")]
+                {
+                    *slot = Some((hash, v));
+                }
                 stat!(self, if v.open => neu_open_hit, neu_closed_hit);
                 return v;
             }
@@ -245,6 +268,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         stat!(self, b_spine, size_of_val(sp) + size_of_val(rest));
         let v = alloc_neutral(self.ctx.arena, h, sp, rest, open);
         vacant.insert((hash, v));
+        #[cfg(feature = "neutral-cache")]
+        {
+            *slot = Some((hash, v));
+        }
         v
     }
 }

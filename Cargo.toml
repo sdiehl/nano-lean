@@ -11,6 +11,8 @@ profile = []
 vstats = []
 derivecheck = []
 memocheck = []
+neutral-cache = []
+closed-prefix = []
 
 [dependencies]
 unbound = "0.4.0"
