@@ -100,11 +100,24 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         ks: LevelsPtr<'t>,
         vs: LevelsPtr<'t>,
     ) -> LevelsPtr<'t> {
-        if ks.is_empty() || ks == vs {
+        if ls.is_empty() || ks.is_empty() || ks == vs {
             return ls;
         }
-        let out: Vec<_> = ls.iter().map(|&l| self.subst_level(l, ks, vs)).collect();
-        self.levels(&out)
+        let mut buf = [ls[0]; 8];
+        let Some(out) = buf.get_mut(..ls.len()) else {
+            let out: Vec<_> = ls.iter().map(|&l| self.subst_level(l, ks, vs)).collect();
+            return self.levels(&out);
+        };
+        for (slot, &l) in out.iter_mut().zip(ls.as_ref()) {
+            *slot = self.subst_level(l, ks, vs);
+        }
+        if out == ls.as_ref() {
+            ls
+        } else if out == vs.as_ref() {
+            vs
+        } else {
+            self.levels(out)
+        }
     }
 
     fn leq_cases(
@@ -470,6 +483,40 @@ mod tests {
     use super::*;
     use crate::import::import_bytes;
     use crate::term::arena::Arena;
+
+    #[test]
+    fn level_lists_match_simultaneous_substitution_at_stack_boundary() {
+        let imported = Arena::new();
+        let store = import_bytes(
+            &imported,
+            include_bytes!("../../tests/fixtures/foundations.ndjson"),
+        )
+        .unwrap();
+        let arena = Arena::new();
+        let mut ctx = Ctx::new(&store, &arena);
+        let u = ctx.str1("u");
+        let v = ctx.str1("v");
+        let u = ctx.param(u);
+        let v = ctx.param(v);
+        let zero = ctx.zero();
+        let su = ctx.succ(u);
+        let max = ctx.max(u, v);
+        let imax = ctx.imax(su, v);
+        let keys = ctx.levels(&[u, v]);
+        let swap = ctx.levels(&[v, u]);
+        let repeated = ctx.levels(&[u, u]);
+        let values = ctx.levels(&[su, zero]);
+        assert_eq!(ctx.subst_levels(keys, keys, swap), swap);
+        let levels = [zero, u, v, su, max, imax, u, v, imax];
+        for len in 0..=levels.len() {
+            let ls = ctx.levels(&levels[..len]);
+            for (ks, vs) in [(keys, keys), (keys, swap), (keys, values), (repeated, swap)] {
+                let expected: Vec<_> = ls.iter().map(|&l| ctx.subst_level(l, ks, vs)).collect();
+                let expected = ctx.levels(&expected);
+                assert_eq!(ctx.subst_levels(ls, ks, vs), expected);
+            }
+        }
+    }
 
     #[test]
     fn cached_instantiation_matches_traversal_across_binders_and_arguments() {
