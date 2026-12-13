@@ -306,16 +306,22 @@ fn decl(
 #[inline(always)]
 pub fn fast(b: &[u8], len: usize, scratch: &mut Vec<u32>) -> Option<(Line, usize)> {
     if let Some(w) = b.first_chunk::<WIN>()
-        && let Some(r) = match w[2] {
-            b'a' => app(w, len).map(|(e, f, a, j)| (Line::App(e, f, a), j)),
-            b'f' => forall(w, len),
-            b'i' => lam(w, len),
-            _ => None,
-        }
+        && let Some(r) = application_or_binder(w, len)
     {
         return Some(r);
     }
     other(b, len, scratch)
+}
+
+/// The two-child expression shapes the serial importer can build in a single run.
+#[inline(always)]
+pub(super) fn application_or_binder(w: &[u8; WIN], len: usize) -> Option<(Line, usize)> {
+    match w[2] {
+        b'a' => app(w, len).map(|(e, f, a, j)| (Line::App(e, f, a), j)),
+        b'f' => forall(w, len),
+        b'i' => lam(w, len),
+        _ => None,
+    }
 }
 
 #[inline(never)]
@@ -653,15 +659,19 @@ fn id(w: &[u8; WIN], i: &mut usize) -> Option<u32> {
         *i += (t >> 3) as usize;
         return Some(fold(x << (71 - t)) as u32);
     }
-    let y = ld(w, *i + 8) ^ (0x30 * LANES);
-    let t = above(y).trailing_zeros();
-    if x & 0xff == 0 || t > 23 {
+    if x & 0xff == 0 {
         return None;
     }
     let hi = fold(x);
-    if t == 7 {
+    // Eight-digit ids need only the delimiter byte beyond the first word.
+    if !w[*i + 8].is_ascii_digit() {
         *i += 8;
         return Some(hi as u32);
+    }
+    let y = ld(w, *i + 8) ^ (0x30 * LANES);
+    let t = above(y).trailing_zeros();
+    if t > 23 {
+        return None;
     }
     *i += 8 + (t >> 3) as usize;
     let m = (t >> 3) as usize;
@@ -670,7 +680,7 @@ fn id(w: &[u8; WIN], i: &mut usize) -> Option<u32> {
 
 /// The ids of an application line and where it stops.
 #[inline(always)]
-pub fn app(w: &[u8; WIN], len: usize) -> Option<(u32, u32, u32, usize)> {
+fn app(w: &[u8; WIN], len: usize) -> Option<(u32, u32, u32, usize)> {
     let mut i = 6;
     if ld(w, 0) != tag(b"{\"app\":{").0 || !has(w, &mut i, b":{\"arg\":") {
         return None;
@@ -798,6 +808,22 @@ mod tests {
             "other",
         ];
         let mut lines = Vec::new();
+        // Exercise the eight-digit boundary independently of the other fields.
+        for id in [
+            "9999999",
+            "10000000",
+            "99999999",
+            "100000000",
+            "4294967295",
+            "4294967296",
+            "00000000",
+            "99999999x",
+            "12345678901",
+        ] {
+            lines.push(format!(
+                r#"{{"app":{{"arg":12345678,"fn":87654321}},"ie":{id}}}"#
+            ));
+        }
         for (a, b) in ids.iter().zip(ids.iter().rev()) {
             lines.push(format!("{{\"app\":{{\"arg\":{a},\"fn\":{b}}},\"ie\":{a}}}"));
             for k in infos {

@@ -412,7 +412,7 @@ impl<'a> Importer<'a> {
         let mut s = 0;
         while s < bytes.len() {
             if *n != 0 {
-                let (t, k) = self.apps(bytes, s);
+                let (t, k) = self.dense_run(bytes, s);
                 (s, *n) = (t, *n + k);
                 if s >= bytes.len() {
                     break;
@@ -434,40 +434,57 @@ impl<'a> Importer<'a> {
         Ok(())
     }
 
-    /// Builds the run of application lines from `s` that take the dense fast path, in a loop
-    /// small enough to keep its constants in registers. Returns where the run stops and its
-    /// length, leaving any other line, and every error, to the general path.
+    /// Build consecutive applications and binders without leaving the dense tables.
+    /// Stop before changing any state on a miss so the general path reports errors.
     #[inline(never)]
-    fn apps(&mut self, bytes: &[u8], mut s: usize) -> (usize, usize) {
+    fn dense_run(&mut self, bytes: &[u8], mut s: usize) -> (usize, usize) {
         if !self.exprs.sparse.is_empty() {
             return (s, 0);
         }
-        let arena = self.arena;
-        let mut dense = std::mem::take(&mut self.exprs.dense);
-        let mut deps = std::mem::take(&mut self.deps);
-        let (track, here) = (self.track, self.declars.len() as u32);
+        let dense = &mut self.exprs.dense;
+        let here = self.declars.len() as u32;
         let start = dense.len();
         while let Some(w) = bytes[s..].first_chunk::<{ scan::WIN }>()
-            && w[2] == b'a'
-            && let Some((e, fa, aa, j)) = scan::app(w, usize::MAX)
-            && e as usize == dense.len()
-            && dense.len() < dense.capacity()
-            && let Some(&Some(f)) = dense.get(fa as usize)
-            && let Some(&Some(a)) = dense.get(aa as usize)
+            && let Some((line, j)) = scan::application_or_binder(w, usize::MAX)
         {
-            if track {
-                deps.child(fa, here);
-                deps.child(aa, here);
-                deps.node(here);
+            let (id, left, right, binder) = match line {
+                Line::App(i, f, a) => (i, f, a, None),
+                Line::Binder {
+                    id,
+                    name,
+                    ty,
+                    body,
+                    lam,
+                } => {
+                    if !matches!(self.names.dense.get(name as usize), Some(Some(_))) {
+                        break;
+                    }
+                    (id, ty, body, Some(lam))
+                }
+                _ => unreachable!("only applications and binders"),
+            };
+            if id as usize != dense.len() || dense.len() == dense.capacity() {
+                break;
             }
-            let (node, nlb) = mk::app(f, a);
-            dense.push(Some(ExprPtr::new(arena.alloc(node), nlb)));
+            let (Some(&Some(x)), Some(&Some(y))) =
+                (dense.get(left as usize), dense.get(right as usize))
+            else {
+                break;
+            };
+            if self.track {
+                self.deps.child(left, here);
+                self.deps.child(right, here);
+                self.deps.node(here);
+            }
+            let (node, nlb) = match binder {
+                None => mk::app(x, y),
+                Some(true) => mk::lam(x, y),
+                Some(false) => mk::pi(x, y),
+            };
+            dense.push(Some(ExprPtr::new(self.arena.alloc(node), nlb)));
             s += j + 1;
         }
-        let k = dense.len() - start;
-        self.exprs.dense = dense;
-        self.deps = deps;
-        (s, k)
+        (s, dense.len() - start)
     }
 
     pub(super) fn finish_lines(self, n: usize) -> Result<Store<'a>> {
@@ -671,11 +688,12 @@ impl<'a> Importer<'a> {
     }
 
     fn level_list(&mut self, us: &[u32]) -> Result<LevelsPtr<'a>> {
-        let ls = us
-            .iter()
-            .map(|&u| self.level(u))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(self.dag.intern_levels(self.arena, &ls))
+        // Constants typically have at most a handful of universe arguments.
+        let mut levels = smallvec::SmallVec::<[LevelPtr<'a>; 8]>::new();
+        for &u in us {
+            levels.push(self.level(u)?);
+        }
+        Ok(self.dag.intern_levels(self.arena, &levels))
     }
 
     #[inline(always)]
@@ -981,11 +999,80 @@ impl<'a> Importer<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_GAP, Table};
+    use super::{Importer, MAX_GAP, Table};
     use crate::import::import_bytes;
     use crate::term::arena::Arena;
 
     const META: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}"#;
+
+    #[test]
+    fn dense_run_preserves_binder_order_and_dependencies() {
+        use crate::term::expr::Expr;
+        let arena = Arena::new();
+        let mut im = Importer::new(&arena, 4096);
+        im.track = true;
+        im.do_bvar(0, 0).unwrap();
+        im.do_str(1, 0, "F").unwrap();
+        im.do_const(1, 1, &[]).unwrap();
+        let run = concat!(
+            "{\"app\":{\"arg\":0,\"fn\":1},\"ie\":2}\r\n",
+            "{\"ie\":3,\"lam\":{\"binderInfo\":\"implicit\",\"body\":2,\"name\":0,\"type\":1}}\n",
+            "{\"forallE\":{\"binderInfo\":\"default\",\"body\":3,\"name\":0,\"type\":1},\"ie\":4}\n",
+        );
+        let mut input = run.as_bytes().to_vec();
+        input.resize(input.len() + super::scan::WIN, b' ');
+        assert_eq!(im.dense_run(&input, 0), (run.len(), 3));
+        // The undeclared head propagates through the application and both binders.
+        assert_eq!(
+            im.deps.sum,
+            [0, super::MANY, super::MANY, super::MANY, super::MANY]
+        );
+        let get = |i| im.exprs.get(i).unwrap();
+        assert!(matches!(*get(2), Expr::App { fun, arg, .. } if fun == get(1) && arg == get(0)));
+        assert!(matches!(*get(3), Expr::Lam { ty, body, .. } if ty == get(1) && body == get(2)));
+        assert!(matches!(*get(4), Expr::Pi { ty, body, .. } if ty == get(1) && body == get(3)));
+        assert!(!get(2).closed());
+        assert!(get(3).closed());
+    }
+
+    #[test]
+    fn dense_run_leaves_invalid_lines_for_the_normal_error_path() {
+        let valid = r#"{"app":{"arg":0,"fn":0},"ie":1}"#;
+        for bad in [
+            r#"{"app":{"arg":1,"fn":0},"ie":1}"#,
+            r#"{"app":{"arg":2,"fn":0},"ie":2}"#,
+            r#"{"ie":2,"lam":{"binderInfo":"default","body":1,"name":8,"type":0}}"#,
+            r#"{"forallE":{"binderInfo":"default","body":1,"name":0,"type":3},"ie":2}"#,
+        ] {
+            let arena = Arena::new();
+            let mut im = Importer::new(&arena, 4096);
+            im.track = true;
+            im.do_sort(0, 0).unwrap();
+            let mut input = format!("{valid}\n{bad}\n").into_bytes();
+            input.resize(input.len() + super::scan::WIN, b' ');
+            let mut n = 1;
+            let error = im.lines(&input, &mut n).unwrap_err();
+            assert_eq!(n, 2, "{error}");
+            assert_eq!(im.exprs.dense.len(), 2);
+            assert_eq!(im.deps.sum.len(), 2);
+        }
+    }
+
+    #[test]
+    fn universe_arguments_keep_their_order_across_the_inline_limit() {
+        let arena = Arena::new();
+        let mut im = Importer::new(&arena, 0);
+        im.do_succ(1, 0).unwrap();
+        let ids = [0, 1, 1, 0, 1, 0, 0, 1, 0, 1];
+        for n in [0, 1, 8, 9, 10] {
+            let ls = im.level_list(&ids[..n]).unwrap();
+            assert_eq!(ls.len(), n);
+            for (&level, &id) in ls.iter().zip(&ids) {
+                assert_eq!(level, im.level(id).unwrap());
+            }
+        }
+        assert!(im.level_list(&[0, 1, 2]).is_err());
+    }
 
     #[test]
     fn far_ids_stay_sparse_and_unique() {
