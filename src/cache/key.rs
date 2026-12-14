@@ -125,6 +125,7 @@ mod tag {
     pub const PROJ: u8 = 15;
     pub const NAT: u8 = 16;
     pub const STRLIT: u8 = 17;
+    pub const BYTESLIT: u8 = 28;
     pub const OWN: u8 = 18;
     pub const DEP: u8 = 19;
     pub const AXIOM: u8 = 20;
@@ -302,6 +303,10 @@ impl<'a> Enc<'a> {
             }
             Expr::StrLit { s, .. } => {
                 self.buf.push(tag::STRLIT);
+                self.bytes(s.s.as_bytes());
+            }
+            Expr::BytesLit { s, .. } => {
+                self.buf.push(tag::BYTESLIT);
                 self.bytes(s.s.as_bytes());
             }
             Expr::Local { .. } => return None,

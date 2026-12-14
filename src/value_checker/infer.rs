@@ -1,6 +1,6 @@
 use super::eval::{ExprHash, SPINE, WIDE_SPINE, agree};
 use super::tables::{Inferred, Mode, Scoped, fx};
-use super::value::{Clo, Env, Head, K, Sub, V, key};
+use super::value::{Clo, Env, Head, K, Lit, Sub, V, key};
 use super::{R, Vc, stat};
 use crate::checker::env::Decls;
 use crate::term::expr::Expr;
@@ -62,7 +62,8 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 self.mk(K::Sort(l), false)
             }
             K::Nat(_) => self.literal_type(self.names.nat)?,
-            K::Str(_) => self.literal_type(self.names.string)?,
+            K::Lit(Lit::Str(_)) => self.literal_type(self.names.string)?,
+            K::Lit(Lit::Bytes(_)) => self.literal_type(self.names.byte_array)?,
             K::Pi(d, c) => {
                 let s1 = self.type_of(d)?;
                 let s1 = self.ensure_sort(s1)?;
@@ -643,6 +644,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             }
             Expr::NatLit { .. } => self.literal_type(self.names.nat)?,
             Expr::StrLit { .. } => self.literal_type(self.names.string)?,
+            Expr::BytesLit { .. } => self.literal_type(self.names.byte_array)?,
         };
         let s = Scoped {
             ty: t,

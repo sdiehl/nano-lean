@@ -9,6 +9,7 @@ pub const LET_HASH: u64 = 241;
 pub const PI_HASH: u64 = 719;
 pub const APP_HASH: u64 = 233;
 pub const STR_HASH: u64 = 1493;
+pub const BYTES_HASH: u64 = 1637;
 pub const NAT_HASH: u64 = 1583;
 pub const LOCAL_HASH: u64 = 1201;
 
@@ -66,6 +67,11 @@ pub enum Expr<'a> {
         s: StringPtr<'a>,
         hash: u64,
     },
+    /// The bytes as lowercase hexadecimal text, the form exports carry.
+    BytesLit {
+        s: StringPtr<'a>,
+        hash: u64,
+    },
     Local {
         id: u32,
         ty: ExprPtr<'a>,
@@ -95,6 +101,7 @@ impl Expr<'_> {
             | Expr::Proj { hash, .. }
             | Expr::NatLit { hash, .. }
             | Expr::StrLit { hash, .. }
+            | Expr::BytesLit { hash, .. }
             | Expr::Local { hash, .. } => *hash,
         }
     }
@@ -173,7 +180,8 @@ impl<'a> ExprPtr<'a> {
                 },
             ) => n == m && i == j && a.same(b),
             (Expr::NatLit { n: a, .. }, Expr::NatLit { n: b, .. }) => a == b || *a == *b,
-            (Expr::StrLit { s: a, .. }, Expr::StrLit { s: b, .. }) => a == b,
+            (Expr::StrLit { s: a, .. }, Expr::StrLit { s: b, .. })
+            | (Expr::BytesLit { s: a, .. }, Expr::BytesLit { s: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -237,9 +245,9 @@ fn under(ty: ExprPtr<'_>, body: ExprPtr<'_>) -> Meta {
 
 pub mod mk {
     use super::{
-        APP_HASH, BigUintPtr, CONST_HASH, Expr, ExprPtr, HAS_LOCAL, LAM_HASH, LET_HASH, LOCAL_HASH,
-        LetData, LevelPtr, LevelsPtr, Meta, NAT_HASH, NLB_MASK, NamePtr, PI_HASH, PROJ_HASH,
-        SORT_HASH, STR_HASH, StringPtr, VAR_HASH, join, sup_join, sup_under, under,
+        APP_HASH, BYTES_HASH, BigUintPtr, CONST_HASH, Expr, ExprPtr, HAS_LOCAL, LAM_HASH, LET_HASH,
+        LOCAL_HASH, LetData, LevelPtr, LevelsPtr, Meta, NAT_HASH, NLB_MASK, NamePtr, PI_HASH,
+        PROJ_HASH, SORT_HASH, STR_HASH, StringPtr, VAR_HASH, join, sup_join, sup_under, under,
     };
     use crate::hash64;
 
@@ -353,6 +361,16 @@ pub mod mk {
             Expr::StrLit {
                 s,
                 hash: hash64!(STR_HASH, s),
+            },
+            0,
+        )
+    }
+
+    pub fn bytes(s: StringPtr<'_>) -> (Expr<'_>, Meta) {
+        (
+            Expr::BytesLit {
+                s,
+                hash: hash64!(BYTES_HASH, s),
             },
             0,
         )

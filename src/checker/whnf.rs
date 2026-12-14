@@ -1,14 +1,16 @@
 use super::Tc;
+use super::bytes;
 use super::env::Decls;
 use super::nat::{self, NatValue};
 use crate::reject;
 use crate::term::decl::{Hint, Recursor};
 use crate::term::expr::Expr;
+use crate::term::name::NatRed;
 use crate::term::names::{QUOT_FN, QUOT_MK_ARITY};
 use crate::term::outcome::R;
 use crate::term::ptr::{BigUintPtr, ExprPtr, LevelsPtr, NamePtr, StringPtr};
 use num_bigint::BigUint;
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 
 impl<'t, 'a: 't> Tc<'t, 'a> {
     pub(crate) fn whnf_core(&mut self, e: ExprPtr<'t>) -> R<ExprPtr<'t>> {
@@ -136,6 +138,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                 | Expr::Lam { .. }
                 | Expr::NatLit { .. }
                 | Expr::StrLit { .. }
+                | Expr::BytesLit { .. }
         ) {
             return Ok(e);
         }
@@ -222,9 +225,14 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
     fn reduce_proj(&mut self, idx: u16, s: ExprPtr<'t>) -> R<Option<ExprPtr<'t>>> {
         // Exposing the structure here stops conversion unfolding its visible twin too early.
         let mut c = self.whnf(s)?;
-        if let Expr::StrLit { s, .. } = *c {
-            let x = self.str_to_ctor(s)?;
-            c = self.whnf(x)?;
+        if matches!(*c, Expr::StrLit { .. } | Expr::BytesLit { .. }) {
+            if let Expr::StrLit { s, .. } = *c
+                && idx == 0
+                && self.string_over_bytes()
+            {
+                return Ok(Some(self.ctx.bytes_lit(&bytes::of_utf8(s.s))));
+            }
+            c = self.lit_to_ctor(c)?;
         }
         let Expr::Const { name, .. } = *c.head() else {
             return Ok(None);
@@ -286,10 +294,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             major = self.whnf(major)?;
             match *major {
                 Expr::NatLit { n, .. } => major = self.nat_to_ctor(n)?,
-                Expr::StrLit { s, .. } => {
-                    let x = self.str_to_ctor(s)?;
-                    major = self.whnf(x)?;
-                }
+                Expr::StrLit { .. } | Expr::BytesLit { .. } => major = self.lit_to_ctor(major)?,
                 _ => {
                     if let Some(ind) = self.rec_induct(&rec) {
                         major = self.expose_ctor_when_structure(ind, major)?;
@@ -335,7 +340,10 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         args: &[ExprPtr<'t>],
         major: ExprPtr<'t>,
     ) -> Option<ExprPtr<'t>> {
-        if matches!(*major, Expr::NatLit { .. } | Expr::StrLit { .. }) {
+        if matches!(
+            *major,
+            Expr::NatLit { .. } | Expr::StrLit { .. } | Expr::BytesLit { .. }
+        ) {
             return None;
         }
         if let Expr::Const { name, .. } = *major.head()
@@ -429,29 +437,98 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         Ok(self.ctx.app(s, p))
     }
 
-    pub(crate) fn str_to_ctor(&mut self, s: StringPtr<'t>) -> R<ExprPtr<'t>> {
+    /// `[of_nat x, ...]` at element type `ty`, both in universe zero.
+    fn lit_list(
+        &mut self,
+        ty: ExprPtr<'t>,
+        of_nat: Option<NamePtr<'t>>,
+        xs: impl DoubleEndedIterator<Item = u32>,
+    ) -> R<ExprPtr<'t>> {
         let z = self.ctx.zero();
         let l0 = self.ctx.levels(&[z]);
-        let ch = self.konst0(self.names.char)?;
         let (Some(nil), Some(cons)) = (self.names.list_nil, self.names.list_cons) else {
             reject!(self, "missing builtin constant")
         };
         let nil = self.ctx.konst(nil, l0);
         let cons = self.ctx.konst(cons, l0);
-        let mut out = self.ctx.app(nil, ch);
-        // Only characters mention `Char.ofNat`, so `""` does not need it, as in Lean.
-        if !s.s.is_empty() {
-            let of_nat = self.konst0(self.names.char_of_nat)?;
-            let cons = self.ctx.app(cons, ch);
-            for c in s.s.chars().rev() {
-                let n = self.ctx.nat_lit(BigUint::from(c as u32));
-                let x = self.ctx.app(of_nat, n);
-                let y = self.ctx.app(cons, x);
-                out = self.ctx.app(y, out);
-            }
+        let cons = self.ctx.app(cons, ty);
+        let mut out = self.ctx.app(nil, ty);
+        // Only elements mention `of_nat`, so an empty literal does not need it, as in Lean.
+        let mut f = None;
+        for x in xs.rev() {
+            let f = match f {
+                Some(f) => f,
+                None => *f.insert(self.konst0(of_nat)?),
+            };
+            let n = self.ctx.nat_lit(BigUint::from(x));
+            let x = self.ctx.app(f, n);
+            let y = self.ctx.app(cons, x);
+            out = self.ctx.app(y, out);
         }
+        Ok(out)
+    }
+
+    pub(crate) fn str_to_ctor(&mut self, s: StringPtr<'t>) -> R<ExprPtr<'t>> {
+        let ch = self.konst0(self.names.char)?;
+        let out = self.lit_list(ch, self.names.char_of_nat, s.s.chars().map(u32::from))?;
         let f = self.konst0(self.names.string_of_list)?;
         Ok(self.ctx.app(f, out))
+    }
+
+    fn bytes_to_ctor(&mut self, hex: &str) -> R<ExprPtr<'t>> {
+        let ty = self.konst0(self.names.uint8)?;
+        let list = self.lit_list(ty, self.names.uint8_of_nat, bytes::iter(hex).map(u32::from))?;
+        let Some(array) = self.names.array_mk else {
+            reject!(self, "missing builtin constant")
+        };
+        let z = self.ctx.zero();
+        let l0 = self.ctx.levels(&[z]);
+        let array = self.ctx.konst(array, l0);
+        let data = self.ctx.apps(array, &[ty, list]);
+        let f = self.konst0(self.names.byte_array_mk)?;
+        Ok(self.ctx.app(f, data))
+    }
+
+    /// The constructor form of a string or byte array literal, in weak head normal form.
+    #[cold]
+    fn lit_to_ctor(&mut self, e: ExprPtr<'t>) -> R<ExprPtr<'t>> {
+        match *e {
+            Expr::StrLit { s, .. } => {
+                let x = self.str_to_ctor(s)?;
+                self.whnf(x)
+            }
+            Expr::BytesLit { s, .. } => self.bytes_to_ctor(s.s),
+            _ => Ok(e),
+        }
+    }
+
+    #[cold]
+    fn reduce_bytes(
+        &mut self,
+        op: NatRed,
+        nargs: usize,
+        fun: ExprPtr<'t>,
+        arg: ExprPtr<'t>,
+    ) -> R<Option<ExprPtr<'t>>> {
+        let (b, i) = match (op, nargs, *fun) {
+            (NatRed::Size, 1, _) => (arg, None),
+            (NatRed::Get, 2, Expr::App { arg: b, .. }) => (b, Some(arg)),
+            _ => return Ok(None),
+        };
+        let Expr::BytesLit { s, .. } = *self.whnf(b)? else {
+            return Ok(None);
+        };
+        let r = match i {
+            None => bytes::len(s.s),
+            Some(i) => {
+                let Some(i) = self.nat_val(i)? else {
+                    return Ok(None);
+                };
+                let b = i.to_usize().and_then(|i| bytes::get(s.s, i));
+                usize::from(b.unwrap_or(0))
+            }
+        };
+        Ok(Some(self.ctx.nat_lit(BigUint::from(r))))
     }
 
     fn nat_val(&mut self, e: ExprPtr<'t>) -> R<Option<&'t BigUint>> {
@@ -474,9 +551,12 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let Expr::Const { name, .. } = *e.head() else {
             return Ok(None);
         };
-        let Some(op) = name.nat_red() else {
+        let Some(op) = name.red() else {
             return Ok(None);
         };
+        if matches!(op, NatRed::Size | NatRed::Get) {
+            return self.reduce_bytes(op, nargs, fun, arg);
+        }
         if nargs == 1 {
             if !nat::is_unary(op) {
                 return Ok(None);

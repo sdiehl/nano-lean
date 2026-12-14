@@ -44,6 +44,19 @@ pub(crate) trait Decls<'t> {
         Some((i, self.ctor(i.ctors[0])?))
     }
 
+    /// `String` wraps a `ByteArray`, so the first field of a literal is its UTF-8 bytes.
+    fn string_over_bytes(&self) -> bool {
+        let names = self.names();
+        names
+            .string
+            .and_then(|s| self.single_ctor(s))
+            .is_some_and(|(_, c)| {
+                c.num_params == 0
+                    && matches!(*c.info.ty, Expr::Pi { ty, .. }
+                        if matches!(*ty, Expr::Const { name, .. } if Some(name) == names.byte_array))
+            })
+    }
+
     #[inline]
     fn projectable(&self, n: NamePtr<'t>) -> Option<(Inductive<'t>, Constructor<'t>)> {
         self.single_ctor(n)

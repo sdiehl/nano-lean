@@ -38,10 +38,11 @@ pub enum ExprKind {
     Proj,
     NatVal,
     StrVal,
+    ByteArrayVal,
 }
 
 impl ExprKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::BVar,
         Self::Sort,
         Self::Const,
@@ -53,6 +54,7 @@ impl ExprKind {
         Self::Proj,
         Self::NatVal,
         Self::StrVal,
+        Self::ByteArrayVal,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -68,6 +70,7 @@ impl ExprKind {
             Self::Proj => "proj",
             Self::NatVal => "natVal",
             Self::StrVal => "strVal",
+            Self::ByteArrayVal => "byteArrayVal",
         }
     }
 }

@@ -1,4 +1,5 @@
 use crate::lexer::Token;
+use crate::term::names::{ARRAY_MK, BYTE_ARRAY_MK, LIST_CONS, LIST_NIL, UINT8, UINT8_OF_NAT};
 use crate::{Error, level::Level};
 use logos::Logos;
 use num_bigint::BigUint;
@@ -54,6 +55,17 @@ impl Expr {
     pub fn nat(value: impl Into<BigUint>) -> Self {
         Self::Nat(Natural(value.into()))
     }
+    /// A byte array literal in constructor form.
+    pub fn bytes(bytes: impl DoubleEndedIterator<Item = u8>) -> Self {
+        let at0 = |n: &str| Self::Const(n.into(), vec![Level::Nat(0)]);
+        let ty = || Self::constant(UINT8);
+        let list = bytes.rev().fold(at0(LIST_NIL).app(ty()), |tail, b| {
+            let x = Self::constant(UINT8_OF_NAT).app(Self::nat(b));
+            at0(LIST_CONS).app(ty()).app(x).app(tail)
+        });
+        Self::constant(BYTE_ARRAY_MK).app(at0(ARRAY_MK).app(ty()).app(list))
+    }
+
     pub fn substitute_levels(&self, levels: &BTreeMap<String, Level>) -> Result<Self, Error> {
         if levels
             .iter()

@@ -1,4 +1,5 @@
 use super::Tc;
+use super::bytes;
 use super::native_inductive::FLAG_REJECT;
 use crate::kernel;
 use crate::kernel::export_validation::{
@@ -172,6 +173,18 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                         expressions.push(e);
                     }
                     Expr::NatLit { .. } => declarations.extend(self.names.nat),
+                    Expr::BytesLit { .. } => declarations.extend(
+                        [
+                            self.names.byte_array_mk,
+                            self.names.array_mk,
+                            self.names.uint8,
+                            self.names.uint8_of_nat,
+                            self.names.list_nil,
+                            self.names.list_cons,
+                        ]
+                        .into_iter()
+                        .flatten(),
+                    ),
                     Expr::StrLit { .. } => declarations.extend(
                         [
                             self.names.string,
@@ -435,6 +448,7 @@ impl<'a> Convert<'a> {
             }
             Expr::NatLit { n, .. } => KernelExpr::nat(n.as_ref().clone()),
             Expr::StrLit { s, .. } => KernelExpr::Str(s.s.into()),
+            Expr::BytesLit { s, .. } => KernelExpr::bytes(bytes::iter(s.s)),
             Expr::Local { .. } => return Err(rejected("local in imported inductive declaration")),
         };
         let out = Shared::new(out);

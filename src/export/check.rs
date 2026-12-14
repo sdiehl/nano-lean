@@ -5,6 +5,7 @@ use super::{
     current_format,
 };
 use crate::Environment;
+use crate::checker::bytes;
 use crate::error::{invalid, unsupported};
 use crate::kernel::{Constructor, InductiveBlock, InductiveType, Recursor, RecursorRule};
 use crate::kernel::{Expr, Level};
@@ -127,6 +128,12 @@ impl Tables {
             )
         } else if let Some(v) = item.get(ExprKind::StrVal.key()) {
             Expr::Str(string(v)?.to_owned())
+        } else if let Some(v) = item.get(ExprKind::ByteArrayVal.key()) {
+            let hex = string(v)?;
+            if !bytes::valid(hex) {
+                return Err(invalid("invalid byte array literal"));
+            }
+            Expr::bytes(bytes::iter(hex))
         } else if let Some(u) = item.get(ExprKind::Sort.key()) {
             Expr::Sort(self.level(u)?)
         } else if let Some(c) = item.get(ExprKind::Const.key()) {

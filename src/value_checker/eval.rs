@@ -1,6 +1,6 @@
 use super::intern::{Ptrs, SpineHash};
 use super::tables::{Mode, fx, fx_at};
-use super::value::{Clo, Env, EnvNode, EnvObj, Frame, Head, K, Lazy, Sub, V, View, addr, key};
+use super::value::{Clo, Env, EnvNode, EnvObj, Frame, Head, K, Lazy, Lit, Sub, V, View, addr, key};
 use super::{R, Vc, stat};
 use crate::checker::env::Decls;
 use crate::resource::stack_exhausted;
@@ -268,7 +268,8 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 self.proj(name, idx, s)
             }
             Expr::NatLit { n, .. } => self.mk(K::Nat(n.as_ref()), false),
-            Expr::StrLit { s, .. } => self.mk(K::Str(s.as_ref().s), false),
+            Expr::StrLit { s, .. } => self.mk(K::Lit(Lit::Str(s.as_ref().s)), false),
+            Expr::BytesLit { s, .. } => self.mk(K::Lit(Lit::Bytes(s.as_ref().s)), false),
             Expr::Local { .. } => reject!(self, "unexpected local in syntax"),
         };
         // Evaluation never revisits its own key, so the probe's hash still fits.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Check byte array literals natively.
+- Accept export format 3.2.0 `byteArrayVal`.
+
 ## 0.4.8 (2026-12-14)
 
 - Raise the default worker session size to 192 MiB.

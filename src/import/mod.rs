@@ -413,6 +413,7 @@ mod tests {
             }
             Expr::NatLit { n, .. } => (8, n.as_ref().to_string()).hash(&mut s),
             Expr::StrLit { s: x, .. } => (9, x.as_ref().s).hash(&mut s),
+            Expr::BytesLit { s: x, .. } => (10, x.as_ref().s).hash(&mut s),
             Expr::Local { .. } => unreachable!("exports have no locals"),
         }
         let h = s.finish();

@@ -1,4 +1,5 @@
 use super::scan::{self, Batch, Line, Scanned};
+use crate::checker::bytes;
 use crate::error::{Result, invalid, unsupported};
 use crate::hash64;
 use crate::term::FxHashMap;
@@ -765,6 +766,14 @@ impl<'a> Importer<'a> {
         };
         let n = self.dag.intern_nat(self.arena, n);
         self.add_expr(i, mk::nat(n))
+    }
+
+    pub(super) fn do_byteslit(&mut self, i: u32, hex: &str) -> Result<()> {
+        if !bytes::valid(hex) {
+            return Err(invalid("invalid byte array literal"));
+        }
+        let s = self.dag.intern_str(self.arena, hex);
+        self.add_expr(i, mk::bytes(s))
     }
 
     pub(super) fn do_strlit(&mut self, i: u32, s: &str) -> Result<()> {

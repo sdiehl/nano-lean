@@ -1,3 +1,4 @@
+pub(crate) mod bytes;
 mod contextual;
 mod defeq;
 pub(crate) mod env;
@@ -535,6 +536,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             } => self.infer_proj(name, idx, s, only)?,
             Expr::NatLit { .. } => self.literal_type(self.names.nat)?,
             Expr::StrLit { .. } => self.literal_type(self.names.string)?,
+            Expr::BytesLit { .. } => self.literal_type(self.names.byte_array)?,
         };
         self.infer_cache[usize::from(only)].insert(e, r);
         Ok(r)

@@ -194,6 +194,11 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         self.expr(mk::nat(n))
     }
 
+    pub fn bytes_lit(&mut self, hex: &str) -> ExprPtr<'t> {
+        let s = self.string(hex);
+        self.expr(mk::bytes(s))
+    }
+
     pub fn local(&mut self, id: u32, ty: ExprPtr<'t>) -> ExprPtr<'t> {
         self.expr(mk::local(id, ty))
     }

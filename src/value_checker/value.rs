@@ -50,7 +50,15 @@ pub enum K<'t> {
     Lam(&'t Lazy<'t>, Clo<'t>),
     Neu(Head<'t>, &'t [V<'t>]),
     Nat(&'t BigUint),
+    Lit(Lit<'t>),
+}
+
+/// Nested so the literal kinds share one tag of `K`, whose matches are the hottest in the core.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lit<'t> {
     Str(&'t str),
+    /// Lowercase hexadecimal text.
+    Bytes(&'t str),
 }
 
 #[derive(Clone, Copy)]

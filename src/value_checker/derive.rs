@@ -255,9 +255,8 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         len: u16,
         bind: &mut Binds<'t>,
     ) -> R<Option<u32>> {
-        if let K::Str(x) = v.k {
-            let e = self.str_to_ctor(x)?;
-            v = self.whnf(e)?;
+        if let K::Lit(l) = v.k {
+            v = self.lit_to_ctor(l)?;
         }
         let (c, ls, args) = match v.k {
             K::Nat(n) => {

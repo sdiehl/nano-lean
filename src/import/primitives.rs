@@ -1,4 +1,4 @@
-//! The checkers reduce `Nat` and `String` primitives by name, as Lean's kernel does, so the
+//! The checkers reduce `Nat`, `String` and `ByteArray` primitives by name, as Lean's kernel does, so the
 //! declarations behind those names must have the types the reductions assume. Bodies are
 //! trusted, exactly as in Lean.
 
@@ -21,12 +21,19 @@ enum P {
     Bool,
     Char,
     Str,
+    Bytes,
+    U8,
     List(L, Box<P>),
+    Array(L, Box<P>),
     Pi(Box<P>, Box<P>),
 }
 
 fn arrow(a: P, b: P) -> P {
     P::Pi(Box::new(a), Box::new(b))
+}
+
+fn array(l: L, a: P) -> P {
+    P::Array(l, Box::new(a))
 }
 
 fn list(l: L, a: P) -> P {
@@ -66,8 +73,12 @@ impl<'a> Cx<'a> {
             P::Bool => self.konst(e, self.names.bool, None),
             P::Char => self.konst(e, self.names.char, None),
             P::Str => self.konst(e, self.names.string, None),
+            P::Bytes => self.konst(e, self.names.byte_array, None),
+            P::U8 => self.konst(e, self.names.uint8, None),
             P::List(l, a) => matches!(*e, Expr::App { fun, arg, .. }
                 if self.konst(fun, self.names.list, Some(*l)) && self.fits(arg, a)),
+            P::Array(l, a) => matches!(*e, Expr::App { fun, arg, .. }
+                if self.konst(fun, self.names.array, Some(*l)) && self.fits(arg, a)),
             P::Pi(a, b) => matches!(*e, Expr::Pi { ty, body, .. }
                 if self.fits(ty, a) && self.fits(body, b)),
         }
@@ -76,7 +87,7 @@ impl<'a> Cx<'a> {
 
 pub(super) fn check(store: &Store<'_>) -> Result<()> {
     use L::{U, Zero};
-    use P::{Bool, Char, Nat, Sort, Str, Var};
+    use P::{Bool, Bytes, Char, Nat, Sort, Str, U8, Var};
     let n = &store.names;
     let binary = || arrow(Nat, arrow(Nat, Nat));
     let table = [
@@ -114,6 +125,18 @@ pub(super) fn check(store: &Store<'_>) -> Result<()> {
                 arrow(Var(0), arrow(list(U, Var(1)), list(U, Var(2)))),
             ),
         ),
+        (n.uint8, 0, Sort(Zero)),
+        (n.uint8_of_nat, 0, arrow(Nat, U8)),
+        (n.array, 1, arrow(Sort(U), Sort(U))),
+        (
+            n.array_mk,
+            1,
+            arrow(Sort(U), arrow(list(U, Var(0)), array(U, Var(1)))),
+        ),
+        (n.byte_array, 0, Sort(Zero)),
+        (n.byte_array_mk, 0, arrow(array(Zero, U8), Bytes)),
+        (n.byte_array_size, 0, arrow(Bytes, Nat)),
+        (n.byte_array_get, 0, arrow(Bytes, arrow(Nat, Nat))),
     ];
     for (name, params, shape) in table {
         let Some(i) = name.and_then(|n| n.decl_idx()) else {

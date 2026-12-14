@@ -54,9 +54,12 @@ pub enum NatRed {
     Xor,
     Shl,
     Shr,
+    Size,
+    Get,
 }
 
-const NAT_REDS: [NatRed; 15] = [
+/// The `Nat` operations come first, the two `ByteArray` readers last.
+const REDS: [NatRed; 17] = [
     NatRed::Succ,
     NatRed::Add,
     NatRed::Sub,
@@ -72,9 +75,11 @@ const NAT_REDS: [NatRed; 15] = [
     NatRed::Xor,
     NatRed::Shl,
     NatRed::Shr,
+    NatRed::Size,
+    NatRed::Get,
 ];
 
-/// Carries its declaration index and Nat primitive tag so the checker never hashes a name.
+/// Carries its declaration index and native reduction tag so the checker never hashes a name.
 pub struct NameNode<'a> {
     pub kind: Name<'a>,
     decl: AtomicU32,
@@ -102,7 +107,15 @@ impl<'a> NameNode<'a> {
 
     #[inline]
     pub fn nat_red(&self) -> Option<NatRed> {
-        NAT_REDS.get(self.nat.load(Relaxed) as usize).copied()
+        REDS[..NatRed::Size as usize]
+            .get(self.nat.load(Relaxed) as usize)
+            .copied()
+    }
+
+    /// Any natively reduced function, `ByteArray.size` and `ByteArray.getAsNat!` included.
+    #[inline]
+    pub fn red(&self) -> Option<NatRed> {
+        REDS.get(self.nat.load(Relaxed) as usize).copied()
     }
 
     pub fn set_nat_red(&self, k: NatRed) {

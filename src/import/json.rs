@@ -89,6 +89,9 @@ impl<'a> Importer<'a> {
         if let Some(x) = v.get(ExprKind::StrVal.key()) {
             return self.do_strlit(i, string(x)?);
         }
+        if let Some(x) = v.get(ExprKind::ByteArrayVal.key()) {
+            return self.do_byteslit(i, string(x)?);
+        }
         if let Some(l) = v.get(ExprKind::Sort.key()) {
             return self.do_sort(i, idx(l)?);
         }

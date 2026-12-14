@@ -412,7 +412,7 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         }
         if matches!(
             *e,
-            Expr::Var { .. } | Expr::NatLit { .. } | Expr::StrLit { .. }
+            Expr::Var { .. } | Expr::NatLit { .. } | Expr::StrLit { .. } | Expr::BytesLit { .. }
         ) {
             return e;
         }

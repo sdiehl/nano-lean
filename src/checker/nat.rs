@@ -72,7 +72,7 @@ pub(crate) fn binary(op: NatRed, x: &BigUint, y: &BigUint) -> Option<NatValue> {
             }
             x.pow(k as u32)
         }
-        NatRed::Succ => return None,
+        NatRed::Succ | NatRed::Size | NatRed::Get => return None,
     };
     Some(NatValue::Nat(r))
 }

@@ -454,6 +454,7 @@ mod tests {
                 }
                 Expr::NatLit { n, .. } => self.h((8, n.to_string())),
                 Expr::StrLit { s, .. } => self.h((9, s.s)),
+                Expr::BytesLit { s, .. } => self.h((10, s.s)),
                 Expr::Local { id, ty, .. } => {
                     let x = (10, id, self.expr(ty));
                     self.h(x)

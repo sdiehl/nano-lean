@@ -144,7 +144,8 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                 Some(self.level_eq(a, b)?)
             }
             (Expr::NatLit { n: a, .. }, Expr::NatLit { n: b, .. }) => Some(*a == *b),
-            (Expr::StrLit { s: a, .. }, Expr::StrLit { s: b, .. }) => Some(a.s == b.s),
+            (Expr::StrLit { s: a, .. }, Expr::StrLit { s: b, .. })
+            | (Expr::BytesLit { s: a, .. }, Expr::BytesLit { s: b, .. }) => Some(a.s == b.s),
             _ => None,
         })
     }
@@ -297,7 +298,11 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
     fn statically_not_proof(&self, e: ExprPtr<'t>) -> bool {
         if matches!(
             *e,
-            Expr::Sort { .. } | Expr::Pi { .. } | Expr::NatLit { .. } | Expr::StrLit { .. }
+            Expr::Sort { .. }
+                | Expr::Pi { .. }
+                | Expr::NatLit { .. }
+                | Expr::StrLit { .. }
+                | Expr::BytesLit { .. }
         ) {
             return true;
         }

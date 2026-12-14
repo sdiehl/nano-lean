@@ -1,7 +1,7 @@
 #[cfg(feature = "vstats")]
 use super::stats::Mk;
 use super::tables::fx;
-use super::value::{Clo, Head, K, Lazy, Sub, V, Val, key};
+use super::value::{Clo, Head, K, Lazy, Lit, Sub, V, Val, key};
 use super::{Vc, stat};
 use crate::term::arena::Arena;
 use crate::term::ptr::{LevelPtr, LevelsPtr, NamePtr, TaggedExprPtr};
@@ -18,7 +18,7 @@ pub(super) enum HKey<'t> {
     Lam(usize, (usize, Sub<'t>, TaggedExprPtr<'t>)),
     Const(NamePtr<'t>, LevelsPtr<'t>),
     Proj(NamePtr<'t>, u16, usize),
-    Str(usize, usize),
+    Lit(usize, usize, bool),
 }
 
 /// The interning key of a value, recomputed so the table stores only the value.
@@ -34,7 +34,8 @@ fn hkey<'t>(k: K<'t>) -> HKey<'t> {
             Head::Proj(n, i, x) => HKey::Proj(n, i, key(x)),
         },
         K::Nat(_) => unreachable!("literals are interned by value"),
-        K::Str(x) => HKey::Str(x.as_ptr() as usize, x.len()),
+        K::Lit(Lit::Str(x)) => HKey::Lit(x.as_ptr() as usize, x.len(), false),
+        K::Lit(Lit::Bytes(x)) => HKey::Lit(x.as_ptr() as usize, x.len(), true),
     }
 }
 
@@ -155,7 +156,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             (HKey::Pi(..), false) => Mk::PiClosed,
             (HKey::Lam(..), true) => Mk::LamOpen,
             (HKey::Lam(..), false) => Mk::LamClosed,
-            (HKey::Str(..), _) => Mk::Str,
+            (HKey::Lit(..), _) => Mk::Str,
             (_, true) => Mk::NeuOpen,
             (_, false) => Mk::NeuClosed,
         };

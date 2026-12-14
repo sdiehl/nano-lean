@@ -101,7 +101,8 @@ impl<'a, 'b> Cmp<'a, 'b> {
                 },
             ) => i == j && self.konst(n, m) && self.expr(e, f),
             (Expr::NatLit { n, .. }, Expr::NatLit { n: m, .. }) => *n == *m,
-            (Expr::StrLit { s, .. }, Expr::StrLit { s: t, .. }) => s.s == t.s,
+            (Expr::StrLit { s, .. }, Expr::StrLit { s: t, .. })
+            | (Expr::BytesLit { s, .. }, Expr::BytesLit { s: t, .. }) => s.s == t.s,
             _ => false,
         };
         if ok {

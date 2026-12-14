@@ -1,4 +1,4 @@
-use super::value::{Clo, Env, Head, K, V, View, key};
+use super::value::{Clo, Env, Head, K, Lit, V, View, key};
 use super::{R, Stop, Vc, stat};
 use crate::checker::env::{Decls, positive, strip_pis, unfold_order};
 use crate::term::decl::{Declar, Hint};
@@ -114,7 +114,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         match (a.k, b.k) {
             (K::Sort(x), K::Sort(y)) => x == y,
             (K::Nat(x), K::Nat(y)) => x == y,
-            (K::Str(x), K::Str(y)) => x == y,
+            (K::Lit(x), K::Lit(y)) => x == y,
             (K::Neu(h, xs), K::Neu(g, ys)) => {
                 xs.len() == ys.len()
                     && match (h, g) {
@@ -198,7 +198,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             (K::Lam(..), K::Lam(..)) | (K::Pi(..), K::Pi(..)) => Some(self.def_eq_binding(t, s)?),
             (K::Sort(a), K::Sort(b)) => Some(self.level_eq(a, b)?),
             (K::Nat(a), K::Nat(b)) => Some(a == b),
-            (K::Str(a), K::Str(b)) => Some(a == b),
+            (K::Lit(a), K::Lit(b)) => Some(a == b),
             _ => None,
         })
     }
@@ -341,7 +341,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 
     fn statically_not_proof(&self, v: V<'t>) -> bool {
         match v.k {
-            K::Sort(_) | K::Pi(..) | K::Nat(_) | K::Str(_) => true,
+            K::Sort(_) | K::Pi(..) | K::Nat(_) | K::Lit(_) => true,
             K::Neu(Head::Const(n, _), args) => {
                 let Some(d) = self.declar(n) else {
                     return false;
@@ -686,13 +686,13 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             return Ok(None);
         };
         let is_of_list = |v: V<'t>| matches!(v.k, K::Neu(Head::Const(n, _), _) if n == of_list);
-        if let K::Str(x) = t.k
+        if let K::Lit(Lit::Str(x)) = t.k
             && is_of_list(s)
         {
             let e = self.str_to_ctor(x)?;
             return Ok(Some(self.def_eq_core(e, s)?));
         }
-        if let K::Str(x) = s.k
+        if let K::Lit(Lit::Str(x)) = s.k
             && is_of_list(t)
         {
             let e = self.str_to_ctor(x)?;

@@ -1,16 +1,17 @@
 use super::derive::HOT;
 use super::tables::Hot;
-use super::value::{Head, K, V, Val};
+use super::value::{Head, K, Lit, V, Val};
 use super::{R, Vc, stat};
+use crate::checker::bytes;
 use crate::checker::env::Decls;
 use crate::checker::nat::{self, NatValue};
 use crate::reject;
 use crate::term::decl::{Declar, Hint, Recursor};
-use crate::term::name::Name;
+use crate::term::name::{Name, NatRed};
 use crate::term::names::{QUOT_FN, QUOT_MK_ARITY};
 use crate::term::ptr::{LevelsPtr, NamePtr};
 use num_bigint::BigUint;
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 use smallvec::SmallVec;
 
 /// Kept folded while deriving so a rule leaves arithmetic to the literal extension.
@@ -81,7 +82,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             | K::Pi(..)
             | K::Lam(..)
             | K::Nat(_)
-            | K::Str(_) => return Ok(v),
+            | K::Lit(_) => return Ok(v),
             _ => {}
         }
         if !self.bypassed()
@@ -227,9 +228,15 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 
     fn reduce_proj(&mut self, idx: u16, s: V<'t>) -> R<Option<V<'t>>> {
         let mut c = self.whnf(s)?;
-        if let K::Str(x) = c.k {
-            let e = self.str_to_ctor(x)?;
-            c = self.whnf(e)?;
+        if let K::Lit(l) = c.k {
+            if let Lit::Str(x) = l
+                && idx == 0
+                && self.string_over_bytes()
+            {
+                let hex = self.ctx.arena.alloc_str(&bytes::of_utf8(x));
+                return Ok(Some(self.mk(K::Lit(Lit::Bytes(hex)), false)));
+            }
+            c = self.lit_to_ctor(l)?;
         }
         let K::Neu(Head::Const(n, _), args) = c.k else {
             return Ok(None);
@@ -292,10 +299,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             major = self.whnf(major)?;
             match major.k {
                 K::Nat(x) => major = self.nat_to_ctor(x)?,
-                K::Str(x) => {
-                    let e = self.str_to_ctor(x)?;
-                    major = self.whnf(e)?;
-                }
+                K::Lit(l) => major = self.lit_to_ctor(l)?,
                 _ => {
                     if let Some(ind) = self.rec_induct(&rec) {
                         major = self.expose_ctor_when_structure(ind, major)?;
@@ -340,7 +344,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         major: V<'t>,
     ) -> R<Option<V<'t>>> {
         match major.k {
-            K::Nat(_) | K::Str(_) => return Ok(None),
+            K::Nat(_) | K::Lit(_) => return Ok(None),
             K::Neu(Head::Const(n, _), _) if matches!(self.declar(n), Some(Declar::Ctor(_))) => {
                 return Ok(None);
             }
@@ -449,27 +453,86 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         v
     }
 
-    pub(crate) fn str_to_ctor(&mut self, s: &'t str) -> R<V<'t>> {
+    /// `[of_nat x, ...]` at element type `ty`, both in universe zero.
+    fn lit_list(
+        &mut self,
+        ty: V<'t>,
+        of_nat: Option<NamePtr<'t>>,
+        xs: impl DoubleEndedIterator<Item = u32>,
+    ) -> R<V<'t>> {
         let z = self.ctx.zero();
         let l0 = self.ctx.levels(&[z]);
-        let ch = self.konst0(self.names.char)?;
         let (Some(nil), Some(cons)) = (self.names.list_nil, self.names.list_cons) else {
             reject!(self, "missing builtin constant")
         };
         let nil = self.mk(K::Neu(Head::Const(nil, l0), &[]), false);
         let cons = self.mk(K::Neu(Head::Const(cons, l0), &[]), false);
-        let mut out = self.apply(nil, &[ch])?;
-        // Only characters mention `Char.ofNat`, so `""` does not need it, as in Lean.
-        if !s.is_empty() {
-            let of_nat = self.konst0(self.names.char_of_nat)?;
-            for c in s.chars().rev() {
-                let n = self.nat(BigUint::from(c as u32));
-                let x = self.apply(of_nat, &[n])?;
-                out = self.apply(cons, &[ch, x, out])?;
-            }
+        let mut out = self.apply(nil, &[ty])?;
+        // Only elements mention `of_nat`, so an empty literal does not need it, as in Lean.
+        let mut f = None;
+        for x in xs.rev() {
+            let f = match f {
+                Some(f) => f,
+                None => *f.insert(self.konst0(of_nat)?),
+            };
+            let n = self.nat(BigUint::from(x));
+            let x = self.apply(f, &[n])?;
+            out = self.apply(cons, &[ty, x, out])?;
         }
+        Ok(out)
+    }
+
+    pub(crate) fn str_to_ctor(&mut self, s: &'t str) -> R<V<'t>> {
+        let ch = self.konst0(self.names.char)?;
+        let out = self.lit_list(ch, self.names.char_of_nat, s.chars().map(u32::from))?;
         let f = self.konst0(self.names.string_of_list)?;
         self.apply(f, &[out])
+    }
+
+    fn bytes_to_ctor(&mut self, hex: &'t str) -> R<V<'t>> {
+        let ty = self.konst0(self.names.uint8)?;
+        let list = self.lit_list(ty, self.names.uint8_of_nat, bytes::iter(hex).map(u32::from))?;
+        let Some(array) = self.names.array_mk else {
+            reject!(self, "missing builtin constant")
+        };
+        let z = self.ctx.zero();
+        let l0 = self.ctx.levels(&[z]);
+        let array = self.mk(K::Neu(Head::Const(array, l0), &[]), false);
+        let data = self.apply(array, &[ty, list])?;
+        let f = self.konst0(self.names.byte_array_mk)?;
+        self.apply(f, &[data])
+    }
+
+    /// The constructor form of a string or byte array literal, in weak head normal form.
+    #[cold]
+    pub(crate) fn lit_to_ctor(&mut self, l: Lit<'t>) -> R<V<'t>> {
+        match l {
+            Lit::Str(x) => {
+                let e = self.str_to_ctor(x)?;
+                self.whnf(e)
+            }
+            Lit::Bytes(x) => self.bytes_to_ctor(x),
+        }
+    }
+
+    #[cold]
+    fn reduce_bytes(&mut self, op: NatRed, args: &[V<'t>]) -> R<Option<V<'t>>> {
+        if args.len() != if op == NatRed::Size { 1 } else { 2 } {
+            return Ok(None);
+        }
+        let K::Lit(Lit::Bytes(x)) = self.whnf(args[0])?.k else {
+            return Ok(None);
+        };
+        let r = if op == NatRed::Size {
+            bytes::len(x)
+        } else {
+            let Some(i) = self.nat_val(args[1])? else {
+                return Ok(None);
+            };
+            let b = i.to_usize().and_then(|i| bytes::get(x, i));
+            usize::from(b.unwrap_or(0))
+        };
+        Ok(Some(self.nat(BigUint::from(r))))
     }
 
     fn nat_val(&mut self, v: V<'t>) -> R<Option<&'t BigUint>> {
@@ -488,9 +551,12 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         if args.is_empty() || args.len() > 2 {
             return Ok(None);
         }
-        let Some(op) = n.nat_red() else {
+        let Some(op) = n.red() else {
             return Ok(None);
         };
+        if matches!(op, NatRed::Size | NatRed::Get) {
+            return self.reduce_bytes(op, args);
+        }
         if args.len() == 1 {
             if !nat::is_unary(op) {
                 return Ok(None);
