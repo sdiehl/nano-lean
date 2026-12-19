@@ -250,13 +250,12 @@ impl<'a> Importer<'a> {
         let Some(all) = d.get("all") else {
             return Ok(());
         };
-        let own = self.name(idx(&d["name"])?)?;
+        // Lean lists another declaration's group on a copy, so membership is not required.
         let all = array(all)?
             .iter()
             .map(|n| self.name(idx(n)?))
             .collect::<Result<Vec<_>>>()?;
-        let distinct = all.iter().collect::<FxHashSet<_>>().len() == all.len();
-        if !all.contains(&own) || !distinct {
+        if all.iter().collect::<FxHashSet<_>>().len() != all.len() {
             return Err(invalid("invalid declaration group metadata"));
         }
         Ok(())

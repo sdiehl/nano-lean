@@ -1,9 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.4.9 (2026-12-20)
 
 - Check byte array literals natively.
 - Accept export format 3.2.0 `byteArrayVal`.
+- Split `imax` parameters in level comparison.
+- Reject nested types indexed by block.
+- Bound nested expansion by declared count.
+- Remember types that are not unit-like.
+- Record pairs inside exhausted argument probes.
+- Accept definition groups naming another declaration.
 
 ## 0.4.8 (2026-12-14)
 

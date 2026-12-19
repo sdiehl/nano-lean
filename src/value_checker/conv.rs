@@ -388,7 +388,14 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             return Ok(false);
         }
         if self.probe_outer.is_some() {
-            return self.args_eq(t, s);
+            let before = self.steps_left;
+            let r = self.args_eq(t, s);
+            // A pair that spent half its own budget inside an exhausted probe would exhaust
+            // alone, and a deep chain otherwise repeats the descent at every level.
+            if r.is_err() && self.fail.is_none() && before - self.steps_left >= budget / 2 {
+                self.t.fail_cache.insert_both(key(t), key(s));
+            }
+            return r;
         }
         stat!(self, probes);
         let outer = self.steps_left;
@@ -775,10 +782,16 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn unit_like(&mut self, t: V<'t>, s: V<'t>) -> R<bool> {
-        if !self.unit_valued(t)? {
+        let tt = self.type_of(t)?;
+        // A type paired with no value records that it is not unit-like.
+        let k = (key(tt), 0);
+        if self.t.fail_cache.contains(&k) {
             return Ok(false);
         }
-        let tt = self.type_of(t)?;
+        if !self.unit_valued(t)? {
+            self.t.fail_cache.insert(k);
+            return Ok(false);
+        }
         let st = self.type_of(s)?;
         self.def_eq_core(tt, st)
     }

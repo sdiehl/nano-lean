@@ -385,10 +385,7 @@ impl Loader<'_> {
                 .iter()
                 .map(|n| t.name(n))
                 .collect::<Result<Vec<_>>>()?;
-            let own = t.name(&d["name"])?;
-            if !members.contains(&own)
-                || members.iter().collect::<BTreeSet<_>>().len() != members.len()
-            {
+            if members.iter().collect::<BTreeSet<_>>().len() != members.len() {
                 return Err(invalid("invalid declaration group metadata"));
             }
         }

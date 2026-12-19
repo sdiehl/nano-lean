@@ -173,7 +173,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 self.restoring_depth(|vc| vc.check_ctor_in(ty, np, bound))?;
             }
             // A recursor identical to the one built from the checked specification is accepted as
-            // built, the way the Lean kernel trusts its own; anything else is checked as a term.
+            // built, the way the Lean kernel trusts its own. Anything else is checked as a term.
             RecCheck::Type(ty, want) => {
                 if !ty.same(want) {
                     self.check_type(ty)?;

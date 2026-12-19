@@ -153,8 +153,15 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
             (Level::Succ(a, _), _) => self.leq_core(a, r, diff - 1)?,
             (_, Level::Succ(b, _)) => self.leq_core(l, b, diff + 1)?,
             (Level::Max(a, b, _), _) => self.leq_core(a, r, diff)? && self.leq_core(b, r, diff)?,
+            // Choosing one side of a `max` is complete only once no `imax` is left in it.
             (Level::Param(..) | Level::Zero, Level::Max(a, b, _)) => {
-                self.leq_core(l, a, diff)? || self.leq_core(l, b, diff)?
+                if self.leq_core(l, a, diff)? || self.leq_core(l, b, diff)? {
+                    true
+                } else if let Some(p) = Self::imax_param(r) {
+                    self.leq_cases(p, l, r, diff)?
+                } else {
+                    false
+                }
             }
             (Level::IMax(a, b, _), Level::IMax(x, y, _)) if a == x && b == y && diff >= 0 => true,
             (Level::IMax(_, b, _), _) if b.is_param() => self.leq_cases(b, l, r, diff)?,
@@ -169,6 +176,26 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
             }
             _ => return None,
         })
+    }
+
+    /// A parameter deciding some `imax` in `l`, to split on.
+    fn imax_param(l: LevelPtr<'t>) -> Option<LevelPtr<'t>> {
+        fn tail<'t>(l: LevelPtr<'t>) -> Option<LevelPtr<'t>> {
+            match *l {
+                Level::Param(..) => Some(l),
+                Level::Max(a, b, _) => tail(a).or_else(|| tail(b)),
+                Level::IMax(_, b, _) => tail(b),
+                _ => None,
+            }
+        }
+        match *l {
+            Level::Zero | Level::Param(..) => None,
+            Level::Succ(a, _) => Self::imax_param(a),
+            Level::Max(a, b, _) => Self::imax_param(a).or_else(|| Self::imax_param(b)),
+            Level::IMax(a, b, _) => tail(b)
+                .or_else(|| Self::imax_param(a))
+                .or_else(|| Self::imax_param(b)),
+        }
     }
 
     fn distribute_imax(&mut self, a: LevelPtr<'t>, b: LevelPtr<'t>) -> LevelPtr<'t> {

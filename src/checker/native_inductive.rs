@@ -159,6 +159,7 @@ struct Ctors<'t> {
     recursive: bool,
     reflexive: bool,
     nested: Vec<Nested<'t>>,
+    max_nested: usize,
 }
 
 impl<'t, 'a: 't> Tc<'t, 'a> {
@@ -207,7 +208,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
     }
 
     /// Lean opens binders without their `outParam`, `optParam` and `autoParam` gadgets, so the
-    /// recursor it generates has none; ours must match it binder for binder.
+    /// recursor it generates has none, and ours must match it binder for binder.
     fn binder_ty(&self, mut ty: ExprPtr<'t>) -> ExprPtr<'t> {
         let n = &self.ctx.store.names;
         loop {
@@ -606,6 +607,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             recursive: false,
             reflexive: false,
             nested: Vec::new(),
+            max_nested: types[0].num_nested,
         };
         let mut owner = 0;
         while owner < types.len() + cs.nested.len() {
@@ -840,6 +842,17 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             );
             let ty = self.ctx.declar_type(&Declar::Ind(t), levels);
             let ty = self.instantiate_params(ty, t.num_params, ds)?;
+            // The declared count bounds a nesting that would otherwise never close.
+            ensure!(
+                self,
+                cs.nested.len() < cs.max_nested,
+                "incorrect nested inductive count"
+            );
+            ensure!(
+                self,
+                !fam.occurs(ty),
+                "nested inductive type mentions the block"
+            );
             let (indices, r) = self.telescope(ty)?;
             ensure!(
                 self,

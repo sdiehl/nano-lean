@@ -2,7 +2,7 @@
 //! is trusted input like the export: a key in it is taken as an accepted declaration.
 //!
 //! The file is an olean-export accepted store, which other checkers may share. Our section is
-//! named `CHECKER` and tagged over the build, core and environment; a section with another
+//! named `CHECKER` and tagged over the build, core and environment. A section with another
 //! tag is ignored, and other checkers' sections are kept.
 
 mod key;

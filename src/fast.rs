@@ -171,7 +171,7 @@ fn budget_exhausted<T>(r: &Result<T, Failure>) -> bool {
 }
 
 /// Returns freed import buffers to the OS. Up to `KEEP_FREED_THREADS` workers, later frees stay
-/// mapped for reuse, which saves instructions; beyond that, each worker would keep its peak
+/// mapped for reuse, which saves instructions. Beyond that, each worker would keep its peak
 /// declaration resident, so frees are purged as usual.
 pub fn release_import_memory(threads: usize) {
     const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
