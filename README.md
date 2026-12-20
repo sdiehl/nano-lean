@@ -81,48 +81,6 @@ nl-fast mathlib.blean
 olean-export convert mathlib.ndjson -o mathlib.blean
 ```
 
-### Performance
-
-Checking all of Mathlib from the blean binary export:
-
-|                       | M5 `-j 1` | M5 `-j 10` | M4 Max `-j 14` |
-| --------------------- | --------- | ---------- | -------------- |
-| Wall time             | 57.4 s    | 16.7 s     | 11.85 s        |
-| Kernel check          | 53.5 s    | 12.5 s     | 7.55 s         |
-| Peak memory footprint | 7.5 GB    | 9.2 GB     | 10.7 GB        |
-
-Checking the full imported environment of [OpenAI's Navier–Stokes and Euler proofs](https://github.com/openai/NavierStokesAndEuler) from the blean binary export
-
-|                       | M4 Max `-j 14` |
-| --------------------- | -------------- |
-| Wall time             | 17.13 s        |
-| Kernel check          | 12.11 s        |
-| Peak memory footprint | 12.29 GB       |
-
-Checking the full imported environment of [CSLib](https://github.com/leanprover/cslib) from the blean binary export
-
-|                       | M4 Max `-j 14` |
-| --------------------- | -------------- |
-| Wall time             | 4.42 s         |
-| Kernel check          | 2.75 s         |
-| Peak memory footprint | 6.92 GB        |
-
-Checking [OpenAI's quasi-Riemann hypothesis proof](https://github.com/openai/math/blob/main/lean/docs/003.md) and its dependencies from the blean binary export
-
-|                       | M4 Max `-j 14` |
-| --------------------- | -------------- |
-| Wall time             | 3.66 s         |
-| Kernel check          | 2.58 s         |
-| Peak memory footprint | 7.42 GB        |
-
-Checking [OpenAI's Erdős reciprocal-sum proof](https://github.com/openai/math/blob/main/lean/docs/159.md) and its dependencies from the blean binary export
-
-|                       | M4 Max `-j 14` |
-| --------------------- | -------------- |
-| Wall time             | 23.33 s        |
-| Kernel check          | 19.11 s        |
-| Peak memory footprint | 26.42 GB       |
-
 ## Caching
 
 `--cache FILE` skips declarations a previous run accepted and records the new ones. Each declaration is keyed by a hash over its whole dependency closure, so editing a declaration rechecks it and everything that depends on it, and a new checker version starts the file over.

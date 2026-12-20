@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-21)
 
 - Verify `Nat` primitives before native reduction.
 - Reject `Nat.pow` beyond any reduction.
