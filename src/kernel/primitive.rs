@@ -1,4 +1,4 @@
-use super::inductive::spine;
+use super::inductive::{Constructor, InductiveType, spine};
 use super::prelude::*;
 use super::{Expr, Level};
 use crate::term::names::{
@@ -91,7 +91,49 @@ pub(super) fn validate(name: &str, params: &[String], ty: &Expr) -> Result<()> {
     if params.len() == arity && ty.aeq(&signature(prim, params, encoded)) {
         Ok(())
     } else {
-        Err(Error::Rejected(format!("reserved primitive name: {name}")))
+        Err(reserved(name))
+    }
+}
+
+fn reserved(name: &str) -> Error {
+    Error::Rejected(format!("reserved primitive name: {name}"))
+}
+
+fn literal_type(name: &str) -> Option<&'static str> {
+    let encoded = name.starts_with('[');
+    [NAT, BOOL, STRING]
+        .into_iter()
+        .find(|p| name == symbol(p, encoded))
+}
+
+/// Rejects a literal type declared as anything but an inductive. A literal is typed by name alone.
+pub(super) fn validate_plain(name: &str) -> Result<()> {
+    literal_type(name).map_or(Ok(()), |_| Err(reserved(name)))
+}
+
+/// Rejects a literal type whose constructors are not the ones its literals reduce to.
+pub(super) fn validate_inductive(ty: &InductiveType, constructors: &[Constructor]) -> Result<()> {
+    let encoded = ty.name.starts_with('[');
+    let named = |expected: [&str; 2]| {
+        ty.constructors
+            .iter()
+            .eq(&expected.map(|c| symbol(c, encoded)))
+    };
+    let has_fields = |name: &String| {
+        constructors
+            .iter()
+            .any(|c| c.name == *name && c.num_fields > 0)
+    };
+    let canonical = match literal_type(&ty.name) {
+        Some(NAT) => named([NAT_ZERO, NAT_SUCC]),
+        Some(BOOL) => named([BOOL_FALSE, BOOL_TRUE]),
+        Some(_) => matches!(&ty.constructors[..], [ctor] if has_fields(ctor)),
+        None => true,
+    };
+    if canonical {
+        Ok(())
+    } else {
+        Err(reserved(&ty.name))
     }
 }
 

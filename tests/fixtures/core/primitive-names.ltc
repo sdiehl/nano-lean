@@ -1,14 +1,27 @@
 -- Primitive names must carry the signatures the reductions assume.
+-- Note: we had to change this because literal types must now be inductives with their own
+-- constructors. Nat and Bool were axioms here.
 axiom Nat : Type
-axiom Nat.zero : Nat
-axiom Nat.succ : Nat -> Nat
-axiom Bool : Type
+inductive Nat : Type
+  | Nat.succ : Nat -> Nat
+  | Nat.zero : Nat
+inductive Nat : Type
+  | Nat.zero : Nat
+  | Nat.succ : Nat -> Nat
+inductive Bool : Type
+  | Bool.true : Bool
+  | Bool.false : Bool
+inductive Bool : Type
+  | Bool.false : Bool
+  | Bool.true : Bool
 axiom Nat.beq : Nat -> Nat -> Bool
 axiom List.{u} : Sort (u+1) -> Sort (u+1)
 axiom List.nil.{u} : forall (A : Sort (u+1)), List.{u} A
 axiom Nat.add : Nat -> Nat
 axiom Nat.ble : Nat -> Nat -> Nat
 axiom String : Prop
+inductive String : Type
+  | String.empty : String
 axiom List.cons : forall (A : Type), A -> List.{0} A -> List.{0} A
 inductive Nat.mul : Type
   | Nat.mul.mk : Nat.mul

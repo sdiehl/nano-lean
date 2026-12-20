@@ -434,6 +434,9 @@ impl Environment {
         {
             super::primitive::validate(name, params, ty)?;
         }
+        for ty in &actual.types {
+            super::primitive::validate_inductive(ty, &actual.constructors)?;
+        }
         let expansion = NestedExpansion::new(self, actual)?;
         if expansion.is_nested() {
             // Check before specialization: an unused container parameter must not erase an ill-typed argument.

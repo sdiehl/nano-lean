@@ -1,12 +1,14 @@
-axiom Nat
-axiom Nat.zero
-axiom Nat.succ
-axiom Bool
+error: reserved primitive name: Nat
+error: reserved primitive name: Nat
+inductive Nat Nat.zero Nat.succ Nat.rec
+error: reserved primitive name: Bool
+inductive Bool Bool.false Bool.true Bool.rec
 axiom Nat.beq
 axiom List
 axiom List.nil
 error: reserved primitive name: Nat.add
 error: reserved primitive name: Nat.ble
+error: reserved primitive name: String
 error: reserved primitive name: String
 error: reserved primitive name: List.cons
 error: reserved primitive name: Nat.mul

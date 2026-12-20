@@ -1,3 +1,3 @@
-reference: rejected: line 35: reserved primitive name: ["Nat","add"]
-fast: rejected: reserved primitive name Nat.add
-value: rejected: reserved primitive name Nat.add
+reference: rejected: line 5: reserved primitive name: ["Nat"]
+fast: rejected: line 11: duplicate declaration Nat
+value: rejected: line 11: duplicate declaration Nat

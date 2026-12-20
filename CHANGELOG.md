@@ -4,6 +4,7 @@
 
 - Verify `Nat` primitives before native reduction.
 - Reject `Nat.pow` beyond any reduction.
+- Require `Nat`, `Bool` and `String` to be inductives.
 - Memoize unit-like types per declaration.
 - Unfold before evaluating native `Nat` operations.
 - Read export format 3.2.0 flags in `nl-ref`.

@@ -299,12 +299,55 @@ fn imported_unicode_is_preserved_through_escaped_json_and_equality() {
         id
     }
     let sort = add(&mut entries, &mut expression, json!({"sort":level}));
-    entries.push(json!({"axiom":{"name":name,"type":sort,"levelParams":[],"isUnsafe":false}}));
     let string = add(
         &mut entries,
         &mut expression,
         json!({"const":{"name":name,"us":[]}}),
     );
+    // Note: we had to change this because a literal type must be an inductive whose constructor
+    // has a field. `String` was an axiom here.
+    let nat = entries
+        .iter()
+        .find(|v| v["str"]["pre"] == 0 && v["str"]["str"] == "Nat")
+        .unwrap()["in"]
+        .as_u64()
+        .unwrap();
+    let (mk, rec, u) = (name + 2, name + 3, name + 4);
+    entries.push(json!({"in":mk,"str":{"pre":name,"str":"mk"}}));
+    entries.push(json!({"in":rec,"str":{"pre":name,"str":"rec"}}));
+    entries.push(json!({"in":u,"str":{"pre":0,"str":"u"}}));
+    entries.push(json!({"il":level+1,"param":u}));
+    let mut e = |entry: Value| add(&mut entries, &mut expression, entry);
+    let pi = |ty: u64, body: u64| json!({"forallE":{"name":u,"type":ty,"body":body,"binderInfo":"default"}});
+    let lam =
+        |ty: u64, body: u64| json!({"lam":{"name":u,"type":ty,"body":body,"binderInfo":"default"}});
+    let app = |f: u64, arg: u64| json!({"app":{"fn":f,"arg":arg}});
+    let vars = [0, 1, 2].map(|i| e(json!({"bvar":i})));
+    let nat = e(json!({"const":{"name":nat,"us":[]}}));
+    let mk_ty = e(pi(nat, string));
+    let mk_const = e(json!({"const":{"name":mk,"us":[]}}));
+    let motive_sort = e(json!({"sort":level+1}));
+    let motive_ty = e(pi(string, motive_sort));
+    let made = e(app(mk_const, vars[0]));
+    let minor_body = e(app(vars[1], made));
+    let minor_ty = e(pi(nat, minor_body));
+    let rec_result = e(app(vars[2], vars[0]));
+    let rec_major = e(pi(string, rec_result));
+    let rec_minor = e(pi(minor_ty, rec_major));
+    let rec_ty = e(pi(motive_ty, rec_minor));
+    let rhs_body = e(app(vars[1], vars[0]));
+    let rhs_field = e(lam(nat, rhs_body));
+    let rhs_minor = e(lam(minor_ty, rhs_field));
+    let rhs = e(lam(motive_ty, rhs_minor));
+    entries.push(json!({"inductive":{
+        "types":[{"all":[name],"ctors":[mk],"isRec":false,"isReflexive":false,"isUnsafe":false,
+            "levelParams":[],"name":name,"numIndices":0,"numNested":0,"numParams":0,"type":sort}],
+        "ctors":[{"cidx":0,"induct":name,"isUnsafe":false,"levelParams":[],"name":mk,
+            "numFields":1,"numParams":0,"type":mk_ty}],
+        "recs":[{"all":[name],"isUnsafe":false,"k":false,"levelParams":[u],"name":rec,
+            "numIndices":0,"numMinors":1,"numMotives":1,"numParams":0,
+            "rules":[{"ctor":mk,"nfields":1,"rhs":rhs}],"type":rec_ty}],
+    }}));
     let left = add(&mut entries, &mut expression, json!({"strVal":"Aé水🦀\0"}));
     let right = add(&mut entries, &mut expression, json!({"strVal":"Aé水🦀\0"}));
     let mut ty = add(
@@ -341,7 +384,7 @@ fn imported_unicode_is_preserved_through_escaped_json_and_equality() {
         .join("\n");
     let raw = serde_json::to_string("Aé水🦀\0").unwrap();
     let escaped = input.replacen(&raw, r#""\u0041\u00e9\u6c34\ud83e\udd80\u0000""#, 1);
-    assert_eq!(check(&escaped).unwrap().declarations, 37);
+    assert_eq!(check(&escaped).unwrap().declarations, 39);
     let corrupted = escaped.replacen(&raw, &serde_json::to_string("Ae水🦀\0").unwrap(), 1);
     assert!(matches!(check(&corrupted), Err(ExportError::Invalid(_))));
 }

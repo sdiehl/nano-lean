@@ -1,8 +1,10 @@
 //! The checkers reduce `Nat`, `String` and `ByteArray` primitives by name, as Lean's kernel does, so the
-//! declarations behind those names must have the types the reductions assume. The bodies of the
+//! declarations behind those names must have the types the reductions assume, and the literal types
+//! must be the inductives a literal stands for. The bodies of the
 //! `Nat` operations are tested before checking starts, the rest are trusted as in Lean.
 
 use crate::error::{Result, invalid};
+use crate::term::decl::Declar;
 use crate::term::expr::Expr;
 use crate::term::intern::{Names, Store};
 use crate::term::level::Level;
@@ -85,7 +87,48 @@ impl<'a> Cx<'a> {
     }
 }
 
+type Ctors<'a> = (NamePtr<'a>, &'a [NamePtr<'a>]);
+
+fn constructors<'a>(store: &Store<'a>, name: Option<NamePtr<'a>>) -> Option<Ctors<'a>> {
+    let name = name?;
+    let ctors: &[_] = match &store.declars[name.decl_idx()? as usize] {
+        Declar::Ind(ind) if ind.num_params == 0 && ind.num_indices == 0 => ind.ctors,
+        _ => &[],
+    };
+    Some((name, ctors))
+}
+
+fn has_fields(store: &Store<'_>, ctor: NamePtr<'_>) -> bool {
+    let decl = ctor.decl_idx().map(|i| &store.declars[i as usize]);
+    matches!(decl, Some(Declar::Ctor(c)) if c.num_fields > 0)
+}
+
+/// A literal is typed by name alone, so `Nat`, `Bool` and `String` must be the inductives whose
+/// constructors the literal reductions produce.
+fn inductives(store: &Store<'_>) -> Result<()> {
+    let n = &store.names;
+    let reserved = |name: NamePtr<'_>| invalid(format!("reserved primitive name {name}"));
+    let enumerated = [
+        (n.nat, [n.nat_zero, n.nat_succ]),
+        (n.bool, [n.bool_false, n.bool_true]),
+    ];
+    for (name, expected) in enumerated {
+        let Some((name, ctors)) = constructors(store, name) else {
+            continue;
+        };
+        if !ctors.iter().copied().map(Some).eq(expected) {
+            return Err(reserved(name));
+        }
+    }
+    match constructors(store, n.string) {
+        Some((_, [ctor])) if has_fields(store, *ctor) => Ok(()),
+        Some((name, _)) => Err(reserved(name)),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn check(store: &Store<'_>) -> Result<()> {
+    inductives(store)?;
     use L::{U, Zero};
     use P::{Bool, Bytes, Char, Nat, Sort, Str, U8, Var};
     let n = &store.names;

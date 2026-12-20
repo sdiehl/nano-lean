@@ -3,22 +3,31 @@
 use nano_lean::{
     Environment,
     kernel::{Expr, Level},
-    parser::parse_expr,
+    parser::{parse_expr, run},
 };
 use num_bigint::BigUint;
 use unbound::{Alpha, Name, Shared};
+
+const LITERAL_TYPES: &str = "
+inductive Nat : Type
+  | Nat.zero : Nat
+  | Nat.succ : Nat -> Nat
+inductive Bool : Type
+  | Bool.false : Bool
+  | Bool.true : Bool
+";
+const STRING: &str = "
+inductive String : Type
+  | String.mk : List.{0} Char -> String
+";
 
 fn expr(s: &str) -> Expr {
     parse_expr(s).unwrap()
 }
 fn naturals() -> Environment {
     let mut env = Environment::new();
-    env.axiom("Nat", expr("Type")).unwrap();
-    env.axiom("Nat.zero", expr("Nat")).unwrap();
-    env.axiom("Nat.succ", expr("Nat -> Nat")).unwrap();
-    env.axiom("Bool", expr("Type")).unwrap();
-    env.axiom("Bool.true", expr("Bool")).unwrap();
-    env.axiom("Bool.false", expr("Bool")).unwrap();
+    // Note: we had to change this because literal types must be inductives. These were axioms.
+    run(LITERAL_TYPES, &mut env).unwrap();
     for op in [
         "add",
         "sub",
@@ -205,7 +214,8 @@ fn unicode_strings_compare_with_lists_of_codepoints() {
         false,
     )
     .unwrap();
-    env.axiom("String", expr("Type")).unwrap();
+    // Note: we had to change this because `String` must be an inductive. It was an axiom.
+    run(STRING, &mut env).unwrap();
     let chars = Expr::Const("List".into(), vec![Level::Nat(0)]).app(expr("Char"));
     env.axiom(
         "String.ofList",
