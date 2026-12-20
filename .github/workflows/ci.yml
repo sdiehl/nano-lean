@@ -49,7 +49,7 @@ jobs:
       - name: Smoke run each target
         run: |
           for t in blean ndjson; do
-            cargo fuzz run "$t" -O -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
+            cargo +nightly fuzz run "$t" -O -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
           done
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -112,6 +112,8 @@ jobs:
           cargo build --release --locked --bin nl-mutate
           for f in tests/fixtures/*.ndjson; do
             [[ $f == */forged-nat-add.ndjson ]] && continue
+            # The pinned lean4export parser predates byteArrayVal.
+            [[ $f == */bytes-literal.ndjson ]] && continue
             echo "== $f"
             ./target/release/nl-mutate --seed 2 --per-op 200 --out mutants \
               --oracle .ci/arena/checkers/official/.lake/build/bin/kernel "$f"
