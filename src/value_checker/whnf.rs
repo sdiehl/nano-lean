@@ -354,7 +354,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let Some((i, c)) = self.rec_induct(rec).and_then(|n| self.structure_like(n)) else {
             return Ok(None);
         };
-        if ls.len() != i.info.uparams.len() + 1 {
+        if ls.len() != i.info.uparams.len() + 1 || i.num_params != rec.num_params {
             return Ok(None);
         }
         let cls = self.ctx.levels(&ls[1..]);

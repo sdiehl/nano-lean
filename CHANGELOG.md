@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (2026-12-21)
+
+- Skip structure eta on parameter mismatch.
+
 ## 0.5.0 (2026-12-21)
 
 - Verify `Nat` primitives before native reduction.
