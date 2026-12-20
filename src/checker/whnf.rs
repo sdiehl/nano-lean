@@ -595,6 +595,9 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let Some(y) = self.nat_val(arg)? else {
             return Ok(None);
         };
+        if nat::unreachable(op, x, y) {
+            return Err(self.reject(format_args!("{name} exponent is beyond any reduction")));
+        }
         Ok(Some(match nat::binary(op, x, y) {
             None => return Ok(None),
             Some(NatValue::Nat(r)) => self.ctx.nat_lit(r),

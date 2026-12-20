@@ -7,9 +7,9 @@ use super::name::{NUM_HASH, Name, NameNode, NatRed, STR_HASH, StrNode};
 use super::names::{
     ARRAY, ARRAY_MK, AUTO_PARAM, BOOL, BOOL_FALSE, BOOL_TRUE, BYTE_ARRAY, BYTE_ARRAY_GET,
     BYTE_ARRAY_MK, BYTE_ARRAY_SIZE, CHAR, CHAR_OF_NAT, EQ, LIST, LIST_CONS, LIST_NIL, NAT, NAT_ADD,
-    NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD, NAT_MUL, NAT_POW, NAT_SHL,
-    NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, OPT_PARAM, OUT_PARAM, QUOT, QUOT_IND, QUOT_LIFT,
-    QUOT_MK, SEMI_OUT_PARAM, STRING, STRING_OF_LIST, UINT8, UINT8_OF_NAT,
+    NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD, NAT_MUL, NAT_POW, NAT_PRED,
+    NAT_SHL, NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, OPT_PARAM, OUT_PARAM, QUOT, QUOT_IND,
+    QUOT_LIFT, QUOT_MK, SEMI_OUT_PARAM, STRING, STRING_OF_LIST, UINT8, UINT8_OF_NAT,
 };
 use super::ptr::{BigUintPtr, ExprPtr, LevelPtr, LevelsPtr, NamePtr, StringPtr};
 use crate::hash64;
@@ -366,6 +366,7 @@ names! {
     nat_succ = NAT_SUCC => Succ,
     nat_add = NAT_ADD => Add,
     nat_sub = NAT_SUB => Sub,
+    nat_pred = NAT_PRED,
     nat_mul = NAT_MUL => Mul,
     nat_pow = NAT_POW => Pow,
     nat_mod = NAT_MOD => Mod,

@@ -126,6 +126,8 @@ pub(super) struct Tables<'t> {
     /// Pairs decided equal or established unequal.
     pub(super) verdicts: Verdicts,
     pub(super) fail_cache: LoggedSet<(usize, usize)>,
+    /// Whether every value of a weak head normal type is equal, by the type's address.
+    pub(super) unit_like: Logged<usize, bool>,
     /// Interned values, closed at index 0 and open at 1. Both persist with the durable caches
     /// that compare them by pointer.
     pub(super) hc: [Set<'t, Val<'t>>; 2],
@@ -170,6 +172,7 @@ impl<'t> Tables<'t> {
     fn swap_scoped(&mut self, d: &mut Tables<'t>) {
         let Tables {
             fail_cache,
+            unit_like,
             lazies,
             conv_locals: _,
             eval_memo: _,
@@ -198,6 +201,7 @@ impl<'t> Tables<'t> {
             nats: _,
         } = self;
         swap(fail_cache, &mut d.fail_cache);
+        swap(unit_like, &mut d.unit_like);
         swap(lazies, &mut d.lazies);
     }
 }
@@ -235,6 +239,7 @@ impl Tables<'_> {
             eval_proj,
             verdicts,
             fail_cache,
+            unit_like,
             hc,
             neus,
             #[cfg(feature = "neutral-cache")]
@@ -265,6 +270,7 @@ impl Tables<'_> {
         }
         verdicts.empty(keep);
         fail_cache.empty(keep);
+        unit_like.empty(keep);
         conv_locals.empty(keep);
         subs.empty(keep);
         eval_memo.empty(keep);
@@ -897,6 +903,7 @@ impl Tables<'_> {
             infer_proj,
             verdicts,
             fail_cache,
+            unit_like,
             hc,
             neus,
             #[cfg(feature = "neutral-cache")]
@@ -932,6 +939,7 @@ impl Tables<'_> {
             "infer_proj" infer_proj,
             "verdicts" verdicts,
             "fail_cache" fail_cache,
+            "unit_like" unit_like,
             "hc_closed" hc[0],
             "hc_open" hc[1],
             "neus" neus,

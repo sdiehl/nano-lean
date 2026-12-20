@@ -126,6 +126,10 @@ impl<'a> NameNode<'a> {
         self.nat.store(k as u8, Relaxed);
     }
 
+    pub(crate) fn clear_nat_red(&self) {
+        self.nat.store(NO_NAT_RED, Relaxed);
+    }
+
     pub fn is_anon(&self) -> bool {
         matches!(self.kind, Name::Anon)
     }

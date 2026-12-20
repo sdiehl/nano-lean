@@ -1,6 +1,6 @@
 //! The checkers reduce `Nat`, `String` and `ByteArray` primitives by name, as Lean's kernel does, so the
-//! declarations behind those names must have the types the reductions assume. Bodies are
-//! trusted, exactly as in Lean.
+//! declarations behind those names must have the types the reductions assume. The bodies of the
+//! `Nat` operations are tested before checking starts, the rest are trusted as in Lean.
 
 use crate::error::{Result, invalid};
 use crate::term::expr::Expr;

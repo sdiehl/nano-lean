@@ -26,6 +26,10 @@
 - Pass `--oracle-arg` through `nl-mutate` to the oracle.
 - Sweep 3.2.0 fixtures against `leanchecker` 4.38 in CI.
 - Report every failing fixture in CI sweeps.
+- Test the `Nat` primitives against their definitions and unfold any that differ.
+- Reject a `Nat.pow` whose exponent is beyond any reduction instead of declining.
+- Memoize unit-like types per declaration.
+- Unfold the other side before evaluating a native `Nat` operation in lazy delta.
 
 ## 0.4.9 (2026-12-20)
 

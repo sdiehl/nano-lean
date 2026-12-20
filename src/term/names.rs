@@ -28,6 +28,7 @@ pub const NAT_ZERO: &str = "Nat.zero";
 pub const NAT_SUCC: &str = "Nat.succ";
 pub const NAT_ADD: &str = "Nat.add";
 pub const NAT_SUB: &str = "Nat.sub";
+pub const NAT_PRED: &str = "Nat.pred";
 pub const NAT_MUL: &str = "Nat.mul";
 pub const NAT_POW: &str = "Nat.pow";
 pub const NAT_MOD: &str = "Nat.mod";

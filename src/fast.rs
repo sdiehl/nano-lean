@@ -110,8 +110,11 @@ impl Config {
     }
 
     /// Rejects `store` unless its primitives match the trusted prelude and it declares only
-    /// permitted axioms.
-    pub fn admit(&self, store: &Store<'_>) -> Result<(), ExportError> {
+    /// permitted axioms. A primitive that is not the function computed natively unfolds instead.
+    pub fn admit<'a>(&self, store: &'a Store<'a>) -> Result<(), ExportError> {
+        for name in value_checker::distrust(store) {
+            eprintln!("{name} is not the native function, unfolding it instead");
+        }
         if let Some(p) = &self.prelude {
             let arena = Arena::new();
             import::check_prelude(store, &import::import(&arena, p)?)?;

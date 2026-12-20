@@ -77,6 +77,13 @@ pub(crate) fn binary(op: NatRed, x: &BigUint, y: &BigUint) -> Option<NatValue> {
     Some(NatValue::Nat(r))
 }
 
+/// A power no kernel can reach. The native rule stops at `BIG_EXP`, and unfolding `Nat.pow` from
+/// there nests one reduction per remaining unit of the exponent.
+#[inline]
+pub(crate) fn unreachable(op: NatRed, x: &BigUint, y: &BigUint) -> bool {
+    op == NatRed::Pow && x.bits() > 1 && y.to_u32().is_none()
+}
+
 const SHORT_LIMBS: usize = 32;
 const LONG_LIMBS: usize = 256;
 

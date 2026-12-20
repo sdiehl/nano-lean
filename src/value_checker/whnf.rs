@@ -558,7 +558,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         Ok(Some(self.nat(BigUint::from(r))))
     }
 
-    fn nat_val(&mut self, v: V<'t>) -> R<Option<&'t BigUint>> {
+    pub(super) fn nat_val(&mut self, v: V<'t>) -> R<Option<&'t BigUint>> {
         let w = self.whnf(v)?;
         Ok(match w.k {
             K::Nat(n) => Some(n),
@@ -601,6 +601,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let Some(y) = self.nat_val(args[1])? else {
             return Ok(None);
         };
+        if nat::unreachable(op, x, y) {
+            return Err(self.reject(format_args!("{n} exponent is beyond any reduction")));
+        }
         let Some(r) = nat::binary(op, x, y) else {
             return Ok(None);
         };

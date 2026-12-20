@@ -4,6 +4,7 @@ use crate::checker::env::{Decls, positive, strip_pis, unfold_order};
 use crate::term::decl::{Declar, Hint};
 use crate::term::expr::Expr;
 use crate::term::level::Level;
+use crate::term::name::NatRed;
 use crate::term::ptr::{ExprPtr, LevelPtr};
 use smallvec::SmallVec;
 use std::cmp::Ordering;
@@ -42,6 +43,15 @@ fn zero(l: LevelPtr<'_>) -> bool {
 #[inline]
 fn same_code(a: Clo<'_>, b: Clo<'_>) -> bool {
     a.code == b.code && a.sub == b.sub
+}
+
+/// The primitive a closed Nat operation would evaluate with. Evaluating forces both arguments,
+/// so lazy delta lets the other side unfold toward the same operation first.
+fn nat_op(v: V<'_>) -> Option<NatRed> {
+    match v.k {
+        K::Neu(Head::Const(n, _), args) if matches!(args.len(), 1 | 2) => n.red(),
+        _ => None,
+    }
 }
 
 #[inline]
@@ -546,6 +556,19 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 return Ok(Ok(r));
             }
             if !t.open && !s.open {
+                let (nt, ns) = (nat_op(t), nat_op(s));
+                if nt.is_some() && nt == ns && self.probe_args(t, s, PROBE_BUDGET)? {
+                    return Ok(Ok(true));
+                }
+                let other = if nt.is_some() { s } else { t };
+                if nt.is_some() != ns.is_some() && self.delta_hint(other).is_some() {
+                    let other = self.unfold_core(other)?;
+                    (t, s) = if nt.is_some() { (t, other) } else { (other, s) };
+                    if let Some(r) = self.quick(t, s)? {
+                        return Ok(Ok(r));
+                    }
+                    continue;
+                }
                 if let Some(tv) = self.reduce_nat(t)? {
                     return Ok(Ok(self.def_eq_core(tv, s)?));
                 }
@@ -758,10 +781,20 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     /// Values of a Pi into a unit-like type, or of an eta structure whose fields are all proofs
-    /// or unit-like, are all equal.
+    /// or unit-like, are all equal. The fields that decide it are themselves equal across values,
+    /// so the answer belongs to the type.
     fn unit_valued(&mut self, v: V<'t>) -> R<bool> {
         let ty = self.type_of(v)?;
         let ty = self.whnf(ty)?;
+        if let Some(&known) = self.t.unit_like.get(&key(ty)) {
+            return Ok(known);
+        }
+        let unit = self.unit_valued_at(v, ty)?;
+        self.t.unit_like.insert(key(ty), unit);
+        Ok(unit)
+    }
+
+    fn unit_valued_at(&mut self, v: V<'t>, ty: V<'t>) -> R<bool> {
         match ty.k {
             K::Pi(d, _) => self.restoring_depth(|vc| {
                 let x = vc.binder_local(d);
@@ -786,16 +819,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn unit_like(&mut self, t: V<'t>, s: V<'t>) -> R<bool> {
-        let tt = self.type_of(t)?;
-        // A type paired with no value records that it is not unit-like.
-        let k = (key(tt), 0);
-        if self.t.fail_cache.contains(&k) {
-            return Ok(false);
-        }
         if !self.unit_valued(t)? {
-            self.t.fail_cache.insert(k);
             return Ok(false);
         }
+        let tt = self.type_of(t)?;
         let st = self.type_of(s)?;
         self.def_eq_core(tt, st)
     }
