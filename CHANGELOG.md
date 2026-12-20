@@ -2,34 +2,21 @@
 
 ## Unreleased
 
-- Bump `olean-export` to 0.10.0.
-- Read blean version 2.
-- Match reference keys for byte literals and flags.
-- Gate threads, mimalloc and mmap behind `native`.
-- Build the library for `wasm32-wasip1`.
-- Hash `fx` keys at full width on 32-bit.
-- Add fuzz targets for blean and NDJSON.
-- Layer an import on a base store with `import::extend`.
-- Add `import::from_env_without` and `import::extend_env`.
-- Layer interners on the base instead of copying them.
-- Recheck only rebuilt modules and their importers in `nl-watch`.
-- Read format 3.2.0 in `nl-ref` and validate flags as Lean 4.38 does.
-- Gate reference projections and eta on 3.2.0 flags.
-- Check flagged nested blocks in `nl-ref`.
-- Require Lean's name for the elimination universe.
-- Add `flags` to `kernel::InductiveType` (breaking).
-- Mutate 3.2.0 inductive flags in `nl-mutate`.
-- Keep byte array literals native in `nl-ref`, as Lean does.
-- Intern builtin names whether or not an export mentions them.
-- Project and eta-expand string literals over bytes, as Lean 4.38 does.
-- Charge steps for inductive telescopes, which could loop on a rejected definition.
-- Pass `--oracle-arg` through `nl-mutate` to the oracle.
-- Sweep 3.2.0 fixtures against `leanchecker` 4.38 in CI.
-- Report every failing fixture in CI sweeps.
-- Test the `Nat` primitives against their definitions and unfold any that differ.
-- Reject a `Nat.pow` whose exponent is beyond any reduction instead of declining.
+- Verify `Nat` primitives before native reduction.
+- Reject `Nat.pow` beyond any reduction.
 - Memoize unit-like types per declaration.
-- Unfold the other side before evaluating a native `Nat` operation in lazy delta.
+- Unfold before evaluating native `Nat` operations.
+- Read export format 3.2.0 flags in `nl-ref`.
+- Project string literals over bytes, as Lean 4.38.
+- Charge steps for inductive telescopes.
+- Add `flags` to `kernel::InductiveType` (breaking).
+- Layer imports on a base store with `import::extend`.
+- Recheck only rebuilt modules in `nl-watch`.
+- Build the library for `wasm32-wasip1`.
+- Gate threads, mimalloc and mmap behind `native`.
+- Read blean version 2.
+- Bump `olean-export` to 0.10.0.
+- Add fuzz targets for blean and NDJSON.
 
 ## 0.4.9 (2026-12-20)
 
