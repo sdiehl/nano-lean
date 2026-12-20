@@ -21,6 +21,8 @@
 - Mutate 3.2.0 inductive flags in `nl-mutate`.
 - Keep byte array literals native in `nl-ref`, as Lean does.
 - Intern builtin names whether or not an export mentions them.
+- Project and eta-expand string literals over bytes, as Lean 4.38 does.
+- Charge steps for inductive telescopes, which could loop on a rejected definition.
 - Pass `--oracle-arg` through `nl-mutate` to the oracle.
 - Sweep 3.2.0 fixtures against `leanchecker` 4.38 in CI.
 - Report every failing fixture in CI sweeps.

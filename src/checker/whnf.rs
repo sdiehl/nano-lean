@@ -227,10 +227,9 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let mut c = self.whnf(s)?;
         if matches!(*c, Expr::StrLit { .. } | Expr::BytesLit { .. }) {
             if let Expr::StrLit { s, .. } = *c
-                && idx == 0
                 && self.string_over_bytes()
             {
-                return Ok(Some(self.ctx.bytes_lit(&bytes::of_utf8(s.s))));
+                return Ok((idx == 0).then(|| self.ctx.bytes_lit(&bytes::of_utf8(s.s))));
             }
             c = self.lit_to_ctor(c)?;
         }
@@ -494,12 +493,30 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
     fn lit_to_ctor(&mut self, e: ExprPtr<'t>) -> R<ExprPtr<'t>> {
         match *e {
             Expr::StrLit { s, .. } => {
+                if let Some(x) = self.string_eta(e, s) {
+                    return Ok(x);
+                }
                 let x = self.str_to_ctor(s)?;
                 self.whnf(x)
             }
             Expr::BytesLit { s, .. } => self.bytes_to_ctor(s.s),
             _ => Ok(e),
         }
+    }
+
+    /// `String.ofByteArray bytes e.2`: Lean eta-expands a string literal over bytes, never unfolding it.
+    fn string_eta(&mut self, e: ExprPtr<'t>, s: StringPtr<'t>) -> Option<ExprPtr<'t>> {
+        let string = self.names.string.filter(|_| self.string_over_bytes())?;
+        let (_, k) = self.single_ctor(string)?;
+        let ls = self.empty_levels();
+        let mut r = self.ctx.konst(k.info.name, ls);
+        let b = self.ctx.bytes_lit(&bytes::of_utf8(s.s));
+        r = self.ctx.app(r, b);
+        for i in 1..k.num_fields {
+            let p = self.ctx.proj(string, i, e);
+            r = self.ctx.app(r, p);
+        }
+        Some(r)
     }
 
     #[cold]

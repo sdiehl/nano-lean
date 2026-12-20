@@ -2,10 +2,10 @@ use super::inductive::spine;
 use super::prelude::*;
 use super::{Expr, Level};
 use crate::term::names::{
-    ARRAY_MK, BOOL, BOOL_FALSE, BOOL_TRUE, CHAR, CHAR_OF_NAT, LIST, LIST_CONS, LIST_NIL, NAT,
-    NAT_ADD, NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD, NAT_MUL, NAT_POW,
-    NAT_SHL, NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, STRING, STRING_OF_LIST, UINT8,
-    UINT8_OF_NAT,
+    ARRAY_MK, BOOL, BOOL_FALSE, BOOL_TRUE, BYTE_ARRAY, CHAR, CHAR_OF_NAT, LIST, LIST_CONS,
+    LIST_NIL, NAT, NAT_ADD, NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD,
+    NAT_MUL, NAT_POW, NAT_SHL, NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, STRING,
+    STRING_OF_LIST, UINT8, UINT8_OF_NAT,
 };
 use num_bigint::BigUint;
 use num_integer::Integer;
@@ -223,7 +223,26 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    pub(super) fn string_constructor(&mut self, s: &str) -> Result<Expr> {
+    /// Whether `String` wraps a `ByteArray`, as from Lean 4.38: its literals then stay atomic.
+    pub(super) fn string_over_bytes(&self) -> bool {
+        let bytes = self.builtin_name(BYTE_ARRAY);
+        let Some(info) = self.env.inductives.get(&self.builtin_name(STRING)) else {
+            return false;
+        };
+        let [ctor] = info.constructors.as_slice() else {
+            return false;
+        };
+        self.env.constructors.get(ctor).is_some_and(|c| {
+            c.num_params == 0
+                && matches!(&c.ty, Expr::Pi(d, _) if matches!(&**d, Expr::Const(n, _) if *n == bytes))
+        })
+    }
+
+    /// `String.ofList [Char.ofNat c, ...]`, unless `String` wraps bytes and Lean never expands it.
+    pub(super) fn string_constructor(&mut self, s: &str) -> Result<Option<Expr>> {
+        if self.string_over_bytes() {
+            return Ok(None);
+        }
         let char_ty = self.builtin(CHAR, vec![]);
         let mut list = self
             .builtin(LIST_NIL, vec![Level::Nat(0)])
@@ -234,7 +253,7 @@ impl Checker<'_> {
             let value = self.builtin(CHAR_OF_NAT, vec![]).app(Expr::nat(ch as u32));
             list = cons.clone().app(value).app(list);
         }
-        Ok(self.builtin(STRING_OF_LIST, vec![]).app(list))
+        Ok(Some(self.builtin(STRING_OF_LIST, vec![]).app(list)))
     }
 
     /// `Array.mk [UInt8.ofNat b, ...]`, what Lean projects out of a byte array literal.

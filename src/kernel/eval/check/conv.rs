@@ -82,13 +82,15 @@ impl Session<'_, '_> {
         if let Expr::Nat(n) = &bv.head {
             return self.nat_eq(&n.0, &av);
         }
-        if let Expr::Str(s) = &av.head {
-            let expanded = self.ev.tc.string_constructor(s)?;
+        if let Expr::Str(s) = &av.head
+            && let Some(expanded) = self.ev.tc.string_constructor(s)?
+        {
             let expanded = self.ev.term(expanded, None);
             return self.conv_terms(&expanded, bt, false);
         }
-        if let Expr::Str(s) = &bv.head {
-            let expanded = self.ev.tc.string_constructor(s)?;
+        if let Expr::Str(s) = &bv.head
+            && let Some(expanded) = self.ev.tc.string_constructor(s)?
+        {
             let expanded = self.ev.term(expanded, None);
             return self.conv_terms(at, &expanded, false);
         }

@@ -192,6 +192,8 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let mut open = 0;
         loop {
             if let Expr::Pi { ty, body, .. } = *e {
+                // A rejected definition can unfold to a Pi around itself, so binders cost steps.
+                self.tick()?;
                 let ty = self.inst(ty, &xs[xs.len() - open..])?;
                 let ty = self.binder_ty(ty);
                 xs.push(self.fresh_local(ty));

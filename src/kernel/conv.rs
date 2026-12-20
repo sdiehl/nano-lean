@@ -146,12 +146,14 @@ impl Checker<'_> {
                 return self.nat_literal_eq(&n.0, &a);
             }
             (Expr::Str(s), _) => {
-                let expanded = self.string_constructor(s)?;
-                return self.conv(&expanded, &b);
+                if let Some(expanded) = self.string_constructor(s)? {
+                    return self.conv(&expanded, &b);
+                }
             }
             (_, Expr::Str(s)) => {
-                let expanded = self.string_constructor(s)?;
-                return self.conv(&a, &expanded);
+                if let Some(expanded) = self.string_constructor(s)? {
+                    return self.conv(&a, &expanded);
+                }
             }
             _ => {}
         }

@@ -1,7 +1,7 @@
 use super::{Closure, Evaluator, Instance, Thunk, Value, inductive};
 use crate::kernel::prelude::*;
 use crate::kernel::{primitive::NatOp, quotient::Eliminator};
-use crate::term::names::{BYTE_ARRAY, NAT_ZERO, QUOT_MK, QUOT_MK_ARITY};
+use crate::term::names::{BYTE_ARRAY, NAT_ZERO, QUOT_MK, QUOT_MK_ARITY, STRING};
 use std::mem::take;
 
 const VISITED_LIMIT: usize = 256;
@@ -146,11 +146,16 @@ impl Evaluator<'_, '_> {
                         current = Closure::closed(self.tc.byte_array_data(&b.0)?);
                         continue;
                     }
-                    let source = if let Expr::Str(s) = source {
-                        let e = self.tc.string_constructor(&s)?;
-                        self.tc.whnf(&e)?
-                    } else {
-                        source
+                    let source = match source {
+                        Expr::Str(s) => match self.tc.string_constructor(&s)? {
+                            Some(e) => self.tc.whnf(&e)?,
+                            None if *index == 0 && *name == self.tc.builtin_name(STRING) => {
+                                current = Closure::closed(Expr::bytes(s.bytes()));
+                                continue;
+                            }
+                            None => Expr::Str(s),
+                        },
+                        source => source,
                     };
                     let (head, args) = inductive::spine(&source);
                     if let Expr::Const(c, _) = head
@@ -268,8 +273,9 @@ impl Evaluator<'_, '_> {
                                 let (head, args) = inductive::spine(&ctor);
                                 let args = args.into_iter().map(|e| self.term(e, None)).collect();
                                 value = self.value(head, None, args);
-                            } else if let Expr::Str(s) = &value.head {
-                                let e = self.tc.string_constructor(s)?;
+                            } else if let Expr::Str(s) = &value.head
+                                && let Some(e) = self.tc.string_constructor(s)?
+                            {
                                 let t = self.term(e, None);
                                 value = self.eval(&t, true)?;
                             }

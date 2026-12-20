@@ -38,10 +38,10 @@ impl Checker<'_> {
         };
         let major = match major {
             Expr::Nat(n) => self.nat_constructor(&n.0),
-            Expr::Str(s) => {
-                let expanded = self.string_constructor(&s)?;
-                self.whnf(&expanded)?
-            }
+            Expr::Str(s) => match self.string_constructor(&s)? {
+                Some(expanded) => self.whnf(&expanded)?,
+                None => Expr::Str(s),
+            },
             other => other,
         };
         let (mut ctor, mut fields) = spine(&major);

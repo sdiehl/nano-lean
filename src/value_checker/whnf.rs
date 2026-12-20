@@ -230,11 +230,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let mut c = self.whnf(s)?;
         if let K::Lit(l) = c.k {
             if let Lit::Str(x) = l
-                && idx == 0
                 && self.string_over_bytes()
             {
-                let hex = self.ctx.arena.alloc_str(&bytes::of_utf8(x));
-                return Ok(Some(self.mk(K::Lit(Lit::Bytes(hex)), false)));
+                return Ok((idx == 0).then(|| self.utf8_lit(x)));
             }
             c = self.lit_to_ctor(l)?;
         }
@@ -508,11 +506,36 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     pub(crate) fn lit_to_ctor(&mut self, l: Lit<'t>) -> R<V<'t>> {
         match l {
             Lit::Str(x) => {
+                if let Some(v) = self.string_eta(x)? {
+                    return Ok(v);
+                }
                 let e = self.str_to_ctor(x)?;
                 self.whnf(e)
             }
             Lit::Bytes(x) => self.bytes_to_ctor(x),
         }
+    }
+
+    fn utf8_lit(&mut self, x: &str) -> V<'t> {
+        let hex = self.ctx.arena.alloc_str(&bytes::of_utf8(x));
+        self.mk(K::Lit(Lit::Bytes(hex)), false)
+    }
+
+    /// `String.ofByteArray bytes s.2`: Lean eta-expands a string literal over bytes, never unfolding it.
+    fn string_eta(&mut self, x: &'t str) -> R<Option<V<'t>>> {
+        let Some(string) = self.names.string.filter(|_| self.string_over_bytes()) else {
+            return Ok(None);
+        };
+        let Some((_, k)) = self.single_ctor(string) else {
+            return Ok(None);
+        };
+        let lit = self.mk(K::Lit(Lit::Str(x)), false);
+        let mut args: SmallVec<[V<'t>; 2]> = SmallVec::from_elem(self.utf8_lit(x), 1);
+        for i in 1..k.num_fields {
+            args.push(self.proj(string, i, lit));
+        }
+        let f = self.konst0(Some(k.info.name))?;
+        Ok(Some(self.apply(f, &args)?))
     }
 
     #[cold]
