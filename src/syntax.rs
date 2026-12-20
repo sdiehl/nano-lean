@@ -1,5 +1,4 @@
 use crate::lexer::Token;
-use crate::term::names::{ARRAY_MK, BYTE_ARRAY_MK, LIST_CONS, LIST_NIL, UINT8, UINT8_OF_NAT};
 use crate::{Error, level::Level};
 use logos::Logos;
 use num_bigint::BigUint;
@@ -12,28 +11,37 @@ use unbound::{InstantiateCtx, Support, prelude::*};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Natural(pub BigUint);
 
-impl Alpha for Natural {
-    fn support(&self) -> Support {
-        Support::default()
-    }
-    fn aeq(&self, other: &Self) -> bool {
-        self == other
-    }
-    fn close(&mut self, _: usize, _: &[AnyName]) {}
-    fn open(&mut self, _: usize, _: &[AnyName]) {}
-    fn fv_in(&self, _: &mut Vec<AnyName>) {}
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Bytes(pub Vec<u8>);
+
+macro_rules! closed_atom {
+    ($t:ty) => {
+        impl Alpha for $t {
+            fn support(&self) -> Support {
+                Support::default()
+            }
+            fn aeq(&self, other: &Self) -> bool {
+                self == other
+            }
+            fn close(&mut self, _: usize, _: &[AnyName]) {}
+            fn open(&mut self, _: usize, _: &[AnyName]) {}
+            fn fv_in(&self, _: &mut Vec<AnyName>) {}
+        }
+        impl<V> Subst<V> for $t {
+            fn instantiate_with(&self, _: usize, _: &mut InstantiateCtx<'_, V>) -> Option<Self> {
+                Some(self.clone())
+            }
+            fn is_var(&self) -> Option<SubstName<V>> {
+                None
+            }
+            fn subst(&self, _: &Name<V>, _: &V) -> Self {
+                self.clone()
+            }
+        }
+    };
 }
-impl<V> Subst<V> for Natural {
-    fn instantiate_with(&self, _: usize, _: &mut InstantiateCtx<'_, V>) -> Option<Self> {
-        Some(self.clone())
-    }
-    fn is_var(&self) -> Option<SubstName<V>> {
-        None
-    }
-    fn subst(&self, _: &Name<V>, _: &V) -> Self {
-        self.clone()
-    }
-}
+closed_atom!(Natural);
+closed_atom!(Bytes);
 
 pub type Binder = Bind<Name<Expr>, Shared<Expr>>;
 
@@ -41,6 +49,7 @@ pub type Binder = Bind<Name<Expr>, Shared<Expr>>;
 pub enum Expr {
     Nat(Natural),
     Str(String),
+    Bytes(Bytes),
     Var(Name<Expr>),
     Sort(Level),
     Const(String, Vec<Level>),
@@ -55,15 +64,8 @@ impl Expr {
     pub fn nat(value: impl Into<BigUint>) -> Self {
         Self::Nat(Natural(value.into()))
     }
-    /// A byte array literal in constructor form.
-    pub fn bytes(bytes: impl DoubleEndedIterator<Item = u8>) -> Self {
-        let at0 = |n: &str| Self::Const(n.into(), vec![Level::Nat(0)]);
-        let ty = || Self::constant(UINT8);
-        let list = bytes.rev().fold(at0(LIST_NIL).app(ty()), |tail, b| {
-            let x = Self::constant(UINT8_OF_NAT).app(Self::nat(b));
-            at0(LIST_CONS).app(ty()).app(x).app(tail)
-        });
-        Self::constant(BYTE_ARRAY_MK).app(at0(ARRAY_MK).app(ty()).app(list))
+    pub fn bytes(bytes: impl Iterator<Item = u8>) -> Self {
+        Self::Bytes(Bytes(bytes.collect()))
     }
 
     pub fn substitute_levels(&self, levels: &BTreeMap<String, Level>) -> Result<Self, Error> {
@@ -96,7 +98,7 @@ impl Expr {
                     Ok(bind(b.pattern().clone(), shared(b.body(), levels, memo)?))
                 };
             Ok(match e {
-                Expr::Nat(_) | Expr::Str(_) => e.clone(),
+                Expr::Nat(_) | Expr::Str(_) | Expr::Bytes(_) => e.clone(),
                 Expr::Var(n) => Expr::Var(n.clone()),
                 Expr::Sort(u) => Expr::Sort(u.substitute(levels)?),
                 Expr::Const(n, us) => Expr::Const(
@@ -150,6 +152,7 @@ impl fmt::Display for Expr {
             match e {
                 Expr::Nat(n) => write!(f, "{}", n.0),
                 Expr::Str(s) => write!(f, "{s:?}"),
+                Expr::Bytes(b) => write!(f, "{:?}", b.0),
                 Expr::Var(n) => write!(f, "{}", scope.get(n)),
                 Expr::Sort(Level::Nat(0)) => write!(f, "Prop"),
                 Expr::Sort(Level::Nat(1)) => write!(f, "Type"),

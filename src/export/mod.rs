@@ -17,6 +17,7 @@ use std::{
     path::Path,
 };
 
+use crate::schema::FLAGS_VERSION;
 pub use crate::schema::FORMAT_VERSION;
 pub const TRACE_VAR: &str = "NANO_LEAN_TRACE";
 const STACK_BYTES: usize = 64 * 1024 * 1024;
@@ -63,7 +64,8 @@ impl Kind {
 }
 
 fn current_format(item: &Value) -> bool {
-    item[META]["format"]["version"] == FORMAT_VERSION
+    let v = &item[META]["format"]["version"];
+    v == FORMAT_VERSION || v == FLAGS_VERSION
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

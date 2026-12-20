@@ -1,11 +1,10 @@
 use super::{
     Constructor, InductiveBlock, InductiveType, Local, RecursiveField, Recursor, RecursorRule,
-    Telescope, apply, demand, is_zero, lambdas, occurs, pis, rec_name, spine, variable,
+    Telescope, apply, atom_name, demand, is_zero, lambdas, occurs, pis, rec_name, spine, variable,
 };
 use crate::kernel::prelude::*;
+use crate::term::decl::Flags;
 use std::slice;
-
-const ELIM_UNIVERSE: &str = "_rec.u";
 
 struct Family<'a> {
     types: &'a [InductiveType],
@@ -118,6 +117,7 @@ impl Family<'_> {
         tc: &mut Checker<'_>,
         constructors: &[Constructor],
         result_level: &Level,
+        unbounded: bool,
     ) -> Result<Shapes> {
         let first = &self.types[0];
         let mut shapes = Shapes::default();
@@ -144,7 +144,7 @@ impl Family<'_> {
                 for (_, ty) in &fields {
                     let level = tc.sort(ty)?;
                     demand(
-                        is_zero(result_level)?
+                        unbounded
                             || Level::max(level, result_level.clone()).equivalent(result_level)?,
                         "constructor field universe exceeds inductive universe",
                     )?;
@@ -173,21 +173,27 @@ impl Family<'_> {
         Ok(shapes)
     }
 
+    fn never_prop(&self, result_level: &Level) -> Result<bool> {
+        let zeros = self
+            .universe_params()
+            .iter()
+            .map(|p| (p.clone(), Level::Nat(0)))
+            .collect();
+        Ok(!is_zero(&result_level.substitute(&zeros)?)?)
+    }
+
     fn elimination(
         &self,
         tc: &mut Checker<'_>,
         shapes: &[ConstructorShape],
         result_level: &Level,
     ) -> Result<Elimination> {
-        let universe_params = self.universe_params();
         let zero = is_zero(result_level)?;
-        let zeros = universe_params
-            .iter()
-            .map(|p| (p.clone(), Level::Nat(0)))
-            .collect();
-        let definitely_positive = !is_zero(&result_level.substitute(&zeros)?)?;
-        let forced =
-            Recursor::forced_elimination(definitely_positive, self.types.len(), shapes.len());
+        let forced = Recursor::forced_elimination(
+            self.never_prop(result_level)?,
+            self.types.len(),
+            shapes.len(),
+        );
         let large = if let Some(large) = forced {
             large
         } else {
@@ -207,18 +213,89 @@ impl Family<'_> {
             self.types.len(),
             shapes.iter().map(|s| s.fields.len()),
         );
-        let mut params = universe_params.to_vec();
-        let level = if large {
-            let mut fresh = ELIM_UNIVERSE.to_string();
-            while universe_params.contains(&fresh) {
-                fresh.push('_');
+        Ok(self.eliminate(large, k, true))
+    }
+
+    /// Validates declared 3.2.0 flags as Lean 4.38 does, which takes them as given.
+    fn flagged_elimination(
+        &self,
+        shapes: &Shapes,
+        result_level: &Level,
+        block: Flags,
+    ) -> Result<Elimination> {
+        let impredicative = block.has(Flags::IMPREDICATIVE);
+        let reject = |what: &str| Err(Error::Rejected(format!("invalid inductive flags: {what}")));
+        let fields = |owner: usize| shapes.shapes.iter().filter(move |s| s.owner == owner);
+        for (i, t) in self.types.iter().enumerate() {
+            let f = t.flags.unwrap_or_default();
+            if f.has(Flags::PROJECTIONS) {
+                if t.constructors.len() != 1 || t.num_indices != 0 || impredicative {
+                    return reject("hasProjections");
+                }
+                if f.has(Flags::ETA) && shapes.recursive {
+                    return reject("hasEta");
+                }
+            } else if f.has(Flags::ETA) {
+                return reject("hasEta");
             }
-            params.insert(0, fresh.clone());
-            Level::Param(fresh)
+            if f.has(Flags::K) {
+                let mut cs = fields(0);
+                let fieldless =
+                    matches!((cs.next(), cs.next()), (Some(c), None) if c.fields.is_empty());
+                if i != 0 || self.types.len() != 1 || !is_zero(result_level)? || !fieldless {
+                    return reject("isK");
+                }
+            }
+        }
+        let first = self.types[0].flags.unwrap_or_default();
+        let k = first.has(Flags::K);
+        let large = block.has(Flags::LARGE_ELIM);
+        if large && !impredicative && !self.never_prop(result_level)? {
+            let n = self.types[0].constructors.len();
+            let small = self.types.len() == 1 && (n == 0 || n == 1 && (k || first.has(Flags::ETA)));
+            if !small {
+                return reject("hasLargeElim");
+            }
+        } else if large && impredicative {
+            return reject("hasLargeElim");
+        }
+        Ok(self.eliminate(large, k, large))
+    }
+
+    fn eliminate(&self, large: bool, k: bool, rules: bool) -> Elimination {
+        let mut params = self.universe_params().to_vec();
+        let level = if large {
+            let atom = |u: &str| atom_name(&self.types[0].name, u);
+            let u = atom(&Recursor::elim_universe(|u| params.contains(&atom(u))));
+            params.insert(0, u.clone());
+            Level::Param(u)
         } else {
             Level::Nat(0)
         };
-        Ok(Elimination { params, level, k })
+        Elimination {
+            params,
+            level,
+            k,
+            rules,
+        }
+    }
+
+    /// The block's 3.2.0 flags, which its members must agree on where Lean requires it.
+    fn block_flags(&self, zero: bool) -> Result<Option<Flags>> {
+        const UNIFORM: u8 = Flags::IMPREDICATIVE | Flags::LARGE_ELIM;
+        let flags = self.types[0].flags;
+        let bits = |f: Option<Flags>| f.map(|f| f.bits() & UNIFORM);
+        demand(
+            self.types
+                .iter()
+                .all(|t| t.flags.is_some() == flags.is_some() && bits(t.flags) == bits(flags)),
+            "invalid inductive flags: members disagree",
+        )?;
+        demand(
+            flags.is_none_or(|f| zero || !f.has(Flags::IMPREDICATIVE)),
+            "invalid inductive flags: isImpredicative",
+        )?;
+        Ok(flags)
     }
 
     fn recursors(
@@ -359,6 +436,7 @@ struct Elimination {
     params: Vec<String>,
     level: Level,
     k: bool,
+    rules: bool,
 }
 
 impl Environment {
@@ -388,9 +466,19 @@ impl Environment {
         for is in &indices {
             tc.locals.extend(is.iter().cloned());
         }
-        let shapes = family.constructor_shapes(&mut tc, &block.constructors, &result_level)?;
-        let elim = family.elimination(&mut tc, &shapes.shapes, &result_level)?;
-        let recursors = family.recursors(&mut tc, &shapes.shapes, &indices, &elim, &all)?;
+        let zero = is_zero(&result_level)?;
+        let flags = family.block_flags(zero)?;
+        let unbounded = flags.map_or(zero, |f| f.has(Flags::IMPREDICATIVE));
+        let shapes =
+            family.constructor_shapes(&mut tc, &block.constructors, &result_level, unbounded)?;
+        let elim = match flags {
+            Some(f) => family.flagged_elimination(&shapes, &result_level, f)?,
+            None => family.elimination(&mut tc, &shapes.shapes, &result_level)?,
+        };
+        let mut recursors = family.recursors(&mut tc, &shapes.shapes, &indices, &elim, &all)?;
+        if !elim.rules {
+            recursors.iter_mut().for_each(|r| r.rules.clear());
+        }
         drop(tc);
         self.insert_all(&block.constructors, added)?;
         self.insert_all(&recursors, added)?;

@@ -28,7 +28,7 @@ impl Evaluator<'_, '_> {
                     if let Some(value) = term.normal.iter().filter_map(OnceCell::get).find(|v| {
                         v.context.is_none()
                             && v.args.is_empty()
-                            && matches!(v.head, Expr::Nat(_) | Expr::Str(_))
+                            && matches!(v.head, Expr::Nat(_) | Expr::Str(_) | Expr::Bytes(_))
                     }) {
                         values.push(value.head.clone());
                         continue;

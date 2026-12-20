@@ -9,7 +9,7 @@ use crate::checker::bytes;
 use crate::error::{invalid, unsupported};
 use crate::kernel::{Constructor, InductiveBlock, InductiveType, Recursor, RecursorRule};
 use crate::kernel::{Expr, Level};
-use crate::schema::{ExprKind, META, Ref, array, boolean, string};
+use crate::schema::{ExprKind, META, Ref, array, boolean, flags, string};
 use num_bigint::BigUint;
 use serde_json::{Map, Value};
 use sha2::Digest;
@@ -304,6 +304,7 @@ impl Loader<'_> {
                     num_nested: index(&v["numNested"])?,
                     recursive: boolean(&v["isRec"])?,
                     reflexive: v.get("isReflexive").map(boolean).transpose()?,
+                    flags: flags(v)?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

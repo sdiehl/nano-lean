@@ -3,6 +3,7 @@ use crate::kernel;
 use crate::term::decl::{Flags, Recursor};
 use crate::term::intern::Block;
 use crate::term::level::Level;
+use crate::term::name::Name;
 use crate::term::outcome::{Failure, R, Stop};
 use crate::term::ptr::LevelPtr;
 use crate::value_checker::RecCheck;
@@ -61,7 +62,11 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             ensure!(
                 self,
                 kernel::Recursor::large_params(&uparams[..], &ups[..])
-                    && matches!(*uparams[0], Level::Param(..)),
+                    && atom(uparams[0]).is_some_and(|u| {
+                        u == kernel::Recursor::elim_universe(|v| {
+                            ups.iter().any(|&p| atom(p) == Some(v))
+                        })
+                    }),
                 "incorrect recursor universe parameters"
             );
             uparams[0]
@@ -274,5 +279,16 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             }
         }
         Err(self.disagree())
+    }
+}
+
+/// The name of a universe parameter that is a single string component.
+fn atom(l: LevelPtr<'_>) -> Option<&str> {
+    match *l {
+        Level::Param(n, _) => match n.kind {
+            Name::Str(p, s, _) if p.is_anon() => Some(s.s),
+            _ => None,
+        },
+        _ => None,
     }
 }

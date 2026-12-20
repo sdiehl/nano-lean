@@ -45,6 +45,14 @@ const COUNTS: &[&str] = &[
     "cidx",
 ];
 const FLAGS: &[&str] = &["k", "isRec", "isReflexive"];
+/// Format 3.2.0 flags are inputs Lean validates, and clearing some of them is sound.
+const DECLARED: &[&str] = &[
+    "isImpredicative",
+    "isK",
+    "hasProjections",
+    "hasEta",
+    "hasLargeElim",
+];
 
 fn walk(v: &Value, ptr: &mut String, f: &mut impl FnMut(&str, &str, &Value)) {
     match v {
@@ -230,9 +238,11 @@ pub fn mutants(lines: &[Value], op: Operator) -> Vec<Mutant> {
                         if n > 0 {
                             push(Reject, Edit::Set(i, ptr.into(), json!(n - 1)));
                         }
-                    } else if op == Operator::InductiveFlag && FLAGS.contains(&key) {
+                    } else if op == Operator::InductiveFlag
+                        && (FLAGS.contains(&key) || DECLARED.contains(&key))
+                    {
                         push(
-                            Reject,
+                            if FLAGS.contains(&key) { Reject } else { Agree },
                             Edit::Set(
                                 i,
                                 ptr.into(),

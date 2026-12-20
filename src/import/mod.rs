@@ -392,19 +392,69 @@ pub fn from_env<'a>(arena: &'a Arena, env: &olean_export::Env) -> Result<Store<'
     export(arena, env, None)
 }
 
+/// Exports the constants of `env` outside `modules`, which must include every module that
+/// imports one of them, so that [`extend_env`] can lay those modules over the store.
+pub fn from_env_without<'a>(
+    arena: &'a Arena,
+    env: &olean_export::Env,
+    modules: &[usize],
+) -> Result<Store<'a>> {
+    let out: rustc_hash::FxHashSet<_> =
+        modules.iter().flat_map(|&m| env.module_consts(m)).collect();
+    let sink = blean::Records::new(arena, records(env));
+    drive(sink, env, false, |ex| {
+        env.roots()
+            .filter(|c| !out.contains(c))
+            .try_for_each(|c| ex.constant(c))
+    })
+}
+
+/// Exports `modules` of `env` on top of `base`, each referring to what it imports by name, as
+/// [`extend`] reads an export. Declarations the base holds are checked equal and skipped.
+pub fn extend_env<'t, 'a: 't>(
+    arena: &'t Arena,
+    base: &'t mut Store<'a>,
+    env: &olean_export::Env,
+    modules: &[usize],
+) -> Result<Store<'t>> {
+    let base: &'t Store<'t> = base;
+    let sink = blean::Records::on(arena, base);
+    drive(sink, env, true, |ex| {
+        modules.iter().try_for_each(|&m| ex.module(m))
+    })
+}
+
 fn export<'a>(
     arena: &'a Arena,
     env: &olean_export::Env,
     targets: Option<&[&str]>,
 ) -> Result<Store<'a>> {
-    let mut sink = blean::Records::new(arena, env.names.len() + env.levels.len() + env.exprs.len());
-    let mut ex = olean_export::Exporter::with_sink(env, &mut sink);
-    let body = |ex: &mut olean_export::Exporter<'_, _>| match targets {
+    let sink = blean::Records::new(arena, records(env));
+    drive(sink, env, false, |ex| match targets {
         None => ex.all(),
         Some(t) => t
             .iter()
             .filter_map(|n| env.find_name(n))
             .try_for_each(|c| ex.constant(c)),
+    })
+}
+
+fn records(env: &olean_export::Env) -> usize {
+    env.names.len() + env.levels.len() + env.exprs.len()
+}
+
+type Ex<'e, 's, 'a> = olean_export::Exporter<'e, &'s mut blean::Records<'a>>;
+
+fn drive<'a>(
+    mut sink: blean::Records<'a>,
+    env: &olean_export::Env,
+    per_module: bool,
+    body: impl FnOnce(&mut Ex<'_, '_, 'a>) -> olean_export::Result<()>,
+) -> Result<Store<'a>> {
+    let mut ex = if per_module {
+        olean_export::Exporter::per_module(env, &mut sink)
+    } else {
+        olean_export::Exporter::with_sink(env, &mut sink)
     };
     let out = ex
         .meta()

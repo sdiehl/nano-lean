@@ -5,6 +5,7 @@ use super::{
 use crate::kernel::prelude::*;
 use crate::resource::Budget;
 use crate::syntax::Binder;
+use crate::term::decl::Flags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::iter;
 
@@ -355,6 +356,13 @@ impl NestedExpansion {
             });
             constructors.push((cname, source_name.clone()));
         }
+        // Lean keeps the container's isK and hasProjections, never hasEta, and the block's rest.
+        let flags = self.block.types[0].flags.map(|f| {
+            let own = source
+                .flags
+                .map_or(0, |s| s.bits() & (Flags::K | Flags::PROJECTIONS));
+            Flags::new(own | f.bits() & (Flags::IMPREDICATIVE | Flags::LARGE_ELIM))
+        });
         self.block.types.push(InductiveType {
             name: aux_name.clone(),
             params: self.universe_params().to_vec(),
@@ -366,6 +374,7 @@ impl NestedExpansion {
             num_nested: 0,
             recursive: false,
             reflexive: Some(false),
+            flags,
         });
         self.auxiliaries.push(Auxiliary {
             name: aux_name.clone(),
@@ -535,6 +544,7 @@ mod tests {
                 num_nested: 0,
                 recursive: false,
                 reflexive: Some(false),
+                flags: None,
             }],
             constructors: ctors
                 .iter()

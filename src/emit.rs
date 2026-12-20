@@ -118,6 +118,9 @@ impl Writer {
             }}),
             Expr::Nat(n) => json!({ExprKind::NatVal.key(): n.0.to_string()}),
             Expr::Str(s) => json!({ExprKind::StrVal.key(): s}),
+            Expr::Bytes(b) => {
+                json!({ExprKind::ByteArrayVal.key(): crate::checker::bytes::of_bytes(&b.0)})
+            }
         };
         let key = node.to_string();
         if let Some(&id) = self.exprs.get(&key) {

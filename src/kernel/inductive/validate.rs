@@ -28,7 +28,10 @@ impl Environment {
                 "incorrect inductive metadata",
             )?;
             demand(
-                a.recursive == e.recursive && e.reflexive.is_none_or(|r| a.reflexive == Some(r)),
+                a.recursive == e.recursive
+                    && e.reflexive.is_none_or(|r| {
+                        a.reflexive == Some(r) || a.reflexive.is_none() && a.flags.is_some()
+                    }),
                 "incorrect inductive recursion metadata",
             )?;
         }
@@ -63,28 +66,19 @@ impl Environment {
                 && a.k == e.k,
             "incorrect recursor metadata",
         )?;
-        if e.params.len() == type_params.len() {
-            demand(
-                a.params == type_params,
-                "invalid large elimination from proposition",
-            )?;
-        } else {
-            demand(
-                Recursor::large_params(&a.params, type_params),
-                "incorrect recursor universe parameters",
-            )?;
-        }
-        let levels: BTreeMap<_, _> = a
-            .params
-            .iter()
-            .cloned()
-            .zip(e.params.iter().cloned().map(Level::Param))
-            .collect();
+        // Lean compares recursors by equality, so the elimination universe keeps its name.
+        demand(
+            a.params == e.params,
+            if e.params.len() == type_params.len() {
+                "invalid large elimination from proposition"
+            } else {
+                "incorrect recursor universe parameters"
+            },
+        )?;
         let mut tc = self.checker(&e.params);
-        let ty = a.ty.substitute_levels(&levels)?;
-        if !ty.aeq(&e.ty) {
-            tc.sort(&ty)?;
-            demand(tc.conv(&ty, &e.ty)?, "incorrect recursor type")?;
+        if !a.ty.aeq(&e.ty) {
+            tc.sort(&a.ty)?;
+            demand(tc.conv(&a.ty, &e.ty)?, "incorrect recursor type")?;
         }
         demand(
             a.rules.len() == e.rules.len(),
@@ -95,12 +89,11 @@ impl Environment {
                 ar.constructor == er.constructor && ar.num_fields == er.num_fields,
                 "incorrect recursor rule metadata",
             )?;
-            let rhs = ar.rhs.substitute_levels(&levels)?;
-            if !rhs.aeq(&er.rhs) {
+            if !ar.rhs.aeq(&er.rhs) {
                 let ty = tc.infer(&er.rhs)?;
-                tc.check(&rhs, &ty)?;
+                tc.check(&ar.rhs, &ty)?;
                 demand(
-                    tc.conv(&rhs, &er.rhs)?,
+                    tc.conv(&ar.rhs, &er.rhs)?,
                     "incorrect recursor computation rule",
                 )?;
             }

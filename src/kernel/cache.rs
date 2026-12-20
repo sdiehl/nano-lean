@@ -1,5 +1,5 @@
 use super::prelude::*;
-use crate::syntax::Natural;
+use crate::syntax::{Bytes, Natural};
 
 enum BoundSupport {
     Inline(u64),
@@ -49,6 +49,7 @@ impl BoundSupport {
 enum Key {
     Nat(Natural),
     Str(String),
+    Bytes(Bytes),
     Var(Name<Expr>),
     Sort(Level),
     Const(String, Vec<Level>),
@@ -94,6 +95,7 @@ impl Cache {
         let key = match e {
             Expr::Nat(n) => Key::Nat(n.clone()),
             Expr::Str(s) => Key::Str(s.clone()),
+            Expr::Bytes(b) => Key::Bytes(b.clone()),
             Expr::Var(n) => Key::Var(n.clone()),
             Expr::Sort(u) => Key::Sort(u.clone()),
             Expr::Const(n, us) => Key::Const(n.clone(), us.clone()),

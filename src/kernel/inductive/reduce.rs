@@ -1,5 +1,6 @@
 use super::{Constructor, RecursorRule, apply, demand, is_zero, spine};
 use crate::kernel::prelude::*;
+use crate::term::decl::Flags;
 
 impl Checker<'_> {
     pub(in crate::kernel) fn reduce_neutral_recursor(
@@ -149,7 +150,8 @@ impl Checker<'_> {
 impl Checker<'_> {
     pub(in crate::kernel) fn structure(&self, name: &str) -> Option<Rc<Constructor>> {
         let info = self.env.inductives.get(name)?;
-        if info.recursive || info.num_indices != 0 || info.constructors.len() != 1 {
+        let eta = info.flags.map_or(!info.recursive, |f| f.has(Flags::ETA));
+        if !eta || info.num_indices != 0 || info.constructors.len() != 1 {
             return None;
         }
         self.env.constructors.get(&info.constructors[0]).cloned()
@@ -182,7 +184,9 @@ impl Checker<'_> {
             .get(name)
             .ok_or_else(|| Error::Rejected("projection from non-inductive type".into()))?;
         demand(
-            info.constructors.len() == 1 && nargs == info.num_params + info.num_indices,
+            info.constructors.len() == 1
+                && nargs == info.num_params + info.num_indices
+                && info.flags.is_none_or(|f| f.has(Flags::PROJECTIONS)),
             "projection requires a single-constructor inductive",
         )?;
         let ctor = self.env.constructor(&info.constructors[0])?.clone();

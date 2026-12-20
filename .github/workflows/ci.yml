@@ -69,12 +69,14 @@ jobs:
       - name: Mutation sweep
         run: |
           cargo build --release --locked --bin nl-mutate
+          failed=()
           for f in tests/fixtures/*.ndjson; do
             # Its forged Nat.add makes literal folding disagree with unfolding, by design.
             [[ $f == */forged-nat-add.ndjson ]] && continue
             echo "== $f"
-            ./target/release/nl-mutate --seed 1 --per-op 200 --out mutants "$f"
+            ./target/release/nl-mutate --seed 1 --per-op 200 --out mutants "$f" || failed+=("$f")
           done
+          if (( ${#failed[@]} )); then printf 'failed: %s\n' "${failed[@]}"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -85,6 +87,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ARENA_REV: 09206c816756d9ce39b5098cf6be06b66dac4f7f
+      # The first release whose leanchecker reads format 3.2.0, which it alone reads.
+      LEAN_NEW: leanprover/lean4:v4.38.0-rc1
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.0
@@ -93,7 +97,7 @@ jobs:
           path: |
             ~/.elan
             .ci/arena/checkers/official/.lake
-          key: lean-oracle-${{ runner.os }}-${{ env.ARENA_REV }}
+          key: lean-oracle-${{ runner.os }}-${{ env.ARENA_REV }}-v4.38.0-rc1
       - name: Build the official Lean kernel
         run: |
           curl --fail --location --retry 3 -o elan-init.sh \
@@ -107,17 +111,21 @@ jobs:
           cd .ci/arena/checkers/official
           echo leanprover/lean4:v4.34.1 > lean-toolchain
           "$HOME/.elan/bin/lake" build
+          "$HOME/.elan/bin/elan" toolchain install "$LEAN_NEW"
       - name: Mutation sweep against Lean
         run: |
           cargo build --release --locked --bin nl-mutate
+          old=(--oracle .ci/arena/checkers/official/.lake/build/bin/kernel)
+          new=(--oracle "$(lean +"$LEAN_NEW" --print-prefix)/bin/leanchecker" --oracle-arg=--from-export)
+          failed=()
           for f in tests/fixtures/*.ndjson; do
             [[ $f == */forged-nat-add.ndjson ]] && continue
-            # The pinned lean4export parser predates byteArrayVal.
-            [[ $f == */bytes-literal.ndjson ]] && continue
+            # Each kernel reads one export format: 4.34.1 reads 3.1.0, leanchecker 3.2.0.
+            if head -c 300 "$f" | grep -q '"format":{"version":"3.2.0"'; then oracle=("${new[@]}"); else oracle=("${old[@]}"); fi
             echo "== $f"
-            ./target/release/nl-mutate --seed 2 --per-op 200 --out mutants \
-              --oracle .ci/arena/checkers/official/.lake/build/bin/kernel "$f"
+            ./target/release/nl-mutate --seed 2 --per-op 200 --out mutants "${oracle[@]}" "$f" || failed+=("$f")
           done
+          if (( ${#failed[@]} )); then printf 'failed: %s\n' "${failed[@]}"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -56,41 +56,62 @@ impl Keyed for BigUint {
     }
 }
 
-pub struct Interner<'a, T: ?Sized>(HashTable<&'a T>);
+/// A hash-consing table, over an optional base whose entries it finds without copying them.
+pub struct Interner<'a, T: ?Sized> {
+    own: HashTable<&'a T>,
+    base: Option<&'a Interner<'a, T>>,
+}
 
 impl<'a, T: ?Sized + Keyed> Interner<'a, T> {
     pub fn new() -> Self {
-        Self(HashTable::new())
+        Self::with_capacity(0)
     }
 
     pub fn with_capacity(n: usize) -> Self {
-        Self(HashTable::with_capacity(n))
+        Self {
+            own: HashTable::with_capacity(n),
+            base: None,
+        }
+    }
+
+    /// An empty table whose lookups fall back to `self`.
+    pub fn layer(&'a self) -> Self {
+        Self {
+            own: HashTable::new(),
+            base: Some(self),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.own.len()
     }
 
     pub fn reserve(&mut self, n: usize) {
-        self.0.reserve(n, |r| r.key_hash());
+        self.own.reserve(n, |r| r.key_hash());
     }
 
     #[inline]
     pub fn find(&self, hash: u64, mut eq: impl FnMut(&T) -> bool) -> Option<&'a T> {
-        self.0.find(hash, |r| eq(r)).copied()
+        match self.own.find(hash, |r| eq(r)) {
+            Some(r) => Some(r),
+            None => self.base?.find(hash, eq),
+        }
     }
 
     #[inline]
     pub fn insert(&mut self, r: &'a T) -> &'a T {
-        self.0.insert_unique(r.key_hash(), r, |r| r.key_hash());
+        self.own.insert_unique(r.key_hash(), r, |r| r.key_hash());
         r
     }
 }
 
 impl<T: ?Sized> Clone for Interner<'_, T> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            own: self.own.clone(),
+            base: self.base,
+        }
     }
 }
 
@@ -119,6 +140,18 @@ impl<'a> Dag<'a> {
             names: Interner::with_capacity(lines / LINES_PER_NAME),
             strings: Interner::with_capacity(lines / LINES_PER_NAME),
             ..Self::default()
+        }
+    }
+
+    /// An empty dag that finds every node of `self`, so terms equal to its own share them.
+    pub fn layer(&'a self) -> Self {
+        Self {
+            names: self.names.layer(),
+            strings: self.strings.layer(),
+            levels: self.levels.layer(),
+            level_lists: self.level_lists.layer(),
+            exprs: self.exprs.layer(),
+            nats: self.nats.layer(),
         }
     }
 
@@ -246,6 +279,20 @@ impl<'a> Dag<'a> {
             .unwrap_or_else(|| self.add_expr(arena, e, meta))
     }
 
+    pub fn intern_dotted(
+        &mut self,
+        arena: &'a Arena,
+        anon: NamePtr<'a>,
+        dotted: &str,
+    ) -> NamePtr<'a> {
+        let mut pfx = anon;
+        for s in dotted.split('.') {
+            let s = self.intern_str(arena, s);
+            pfx = self.intern_name(arena, Name::Str(pfx, s, hash64!(STR_HASH, pfx, s)));
+        }
+        pfx
+    }
+
     pub fn lookup(&self, anon: NamePtr<'a>, dotted: &str) -> Option<NamePtr<'a>> {
         let mut pfx = anon;
         for s in dotted.split('.') {
@@ -280,8 +327,9 @@ macro_rules! names {
         }
 
         impl<'a> Names<'a> {
-            pub fn build(dag: &Dag<'a>, anon: NamePtr<'a>) -> Self {
-                let names = Names { $($field: dag.lookup(anon, $path),)* };
+            /// Interns every builtin, as Lean names them whether or not the export does.
+            pub fn build(dag: &mut Dag<'a>, arena: &'a Arena, anon: NamePtr<'a>) -> Self {
+                let names = Names { $($field: Some(dag.intern_dotted(arena, anon, $path)),)* };
                 $($(if let Some(n) = names.$field { n.set_nat_red(NatRed::$red); })?)*
                 names
             }
@@ -376,8 +424,6 @@ pub struct Store<'a> {
     pub names: Names<'a>,
     pub stats: Stats,
     pub deps: Option<Deps<'a>>,
-    /// Inductives carry format 3.2.0 flags, which the reference kernel cannot honour.
-    pub flagged: bool,
     pub layer: Layer<'a>,
 }
 

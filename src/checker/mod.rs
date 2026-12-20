@@ -113,9 +113,7 @@ pub fn check_with_adapter<'a>(
     let (result, steps) = check_shared(store, arena, idx, limits, adapter.as_deref_mut());
     limits.steps = steps;
     match result {
-        Err(Failure::Declined(Decline::Exhausted(Budget::Arena)))
-            if !native_only && !store.flagged =>
-        {
+        Err(Failure::Declined(Decline::Exhausted(Budget::Arena))) if !native_only => {
             arena.reset();
             check_existing_only(store, arena, idx, limits, adapter).map(|()| CheckPath::Fallback)
         }

@@ -2,9 +2,10 @@ use super::inductive::spine;
 use super::prelude::*;
 use super::{Expr, Level};
 use crate::term::names::{
-    BOOL, BOOL_FALSE, BOOL_TRUE, CHAR, CHAR_OF_NAT, LIST, LIST_CONS, LIST_NIL, NAT, NAT_ADD,
-    NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD, NAT_MUL, NAT_POW, NAT_SHL,
-    NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, STRING, STRING_OF_LIST,
+    ARRAY_MK, BOOL, BOOL_FALSE, BOOL_TRUE, CHAR, CHAR_OF_NAT, LIST, LIST_CONS, LIST_NIL, NAT,
+    NAT_ADD, NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD, NAT_MUL, NAT_POW,
+    NAT_SHL, NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, STRING, STRING_OF_LIST, UINT8,
+    UINT8_OF_NAT,
 };
 use num_bigint::BigUint;
 use num_integer::Integer;
@@ -234,6 +235,22 @@ impl Checker<'_> {
             list = cons.clone().app(value).app(list);
         }
         Ok(self.builtin(STRING_OF_LIST, vec![]).app(list))
+    }
+
+    /// `Array.mk [UInt8.ofNat b, ...]`, what Lean projects out of a byte array literal.
+    pub(super) fn byte_array_data(&mut self, bytes: &[u8]) -> Result<Expr> {
+        let ty = self.builtin(UINT8, vec![]);
+        let cons = self.builtin(LIST_CONS, vec![Level::Nat(0)]).app(ty.clone());
+        let mut list = self.builtin(LIST_NIL, vec![Level::Nat(0)]).app(ty.clone());
+        for &b in bytes.iter().rev() {
+            self.tick()?;
+            let value = self.builtin(UINT8_OF_NAT, vec![]).app(Expr::nat(b));
+            list = cons.clone().app(value).app(list);
+        }
+        Ok(self
+            .builtin(ARRAY_MK, vec![Level::Nat(0)])
+            .app(ty)
+            .app(list))
     }
 
     fn natural_value(&mut self, e: &Expr) -> Result<Option<BigUint>> {

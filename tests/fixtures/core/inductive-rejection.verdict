@@ -1,5 +1,5 @@
-reference: rejected: line 105: type mismatch:
+reference: rejected: line 104: type mismatch:
   expected: (((@["Eq"].{1} @["Nat"]) 2) 3)
   inferred: (((@["Eq"].{1} @["Nat"]) 2) 2)
-fast: rejected: line 122: duplicate declaration Nat.zero
-value: rejected: line 122: duplicate declaration Nat.zero
+fast: rejected: line 121: duplicate declaration Nat.zero
+value: rejected: line 121: duplicate declaration Nat.zero

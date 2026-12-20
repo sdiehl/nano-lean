@@ -12,7 +12,7 @@ use crate::term::expr::Expr;
 use crate::term::intern::{Block, Store};
 use crate::term::level::Level;
 use crate::term::name::Name;
-use crate::term::outcome::{Decline, Failure, R, Stop};
+use crate::term::outcome::{Decline, Failure, R};
 use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
 use crate::term::{FxHashMap, FxHashSet};
 use crate::{ensure, reject};
@@ -84,16 +84,9 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             return result;
         }
         // A nested block the native expansion turns down is re-decided by the reference path,
-        // which carries Lean's own reasons but not the flags.
+        // which carries Lean's own reasons.
         self.fail = None;
-        let reference = self.check_existing(idx);
-        if reference.is_ok() && self.ctx.store.flagged {
-            self.fail = Some(Failure::Declined(Decline::Unsupported(
-                "nested block accepted only without its flags".into(),
-            )));
-            return Err(Stop);
-        }
-        reference
+        self.check_existing(idx)
     }
 
     pub(super) fn check_existing(&mut self, idx: u32) -> R<()> {
@@ -152,6 +145,11 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let mut expressions = Vec::new();
         let mut seen = FxHashSet::default();
         let mut needed = BTreeSet::new();
+        let n = self.names;
+        // Builtins a literal can unfold to, which the export need not declare.
+        let declared = |ns: Vec<Option<NamePtr<'t>>>| {
+            ns.into_iter().flatten().filter(|n| n.decl_idx().is_some())
+        };
         for d in &store.declars[target.start as usize..target.end as usize] {
             roots(*d, &mut expressions, true);
         }
@@ -172,31 +170,24 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                         declarations.push(name);
                         expressions.push(e);
                     }
-                    Expr::NatLit { .. } => declarations.extend(self.names.nat),
-                    Expr::BytesLit { .. } => declarations.extend(
-                        [
-                            self.names.byte_array_mk,
-                            self.names.array_mk,
-                            self.names.uint8,
-                            self.names.uint8_of_nat,
-                            self.names.list_nil,
-                            self.names.list_cons,
-                        ]
-                        .into_iter()
-                        .flatten(),
-                    ),
-                    Expr::StrLit { .. } => declarations.extend(
-                        [
-                            self.names.string,
-                            self.names.string_of_list,
-                            self.names.char,
-                            self.names.char_of_nat,
-                            self.names.list_nil,
-                            self.names.list_cons,
-                        ]
-                        .into_iter()
-                        .flatten(),
-                    ),
+                    Expr::NatLit { .. } => declarations.extend(declared(vec![n.nat])),
+                    Expr::BytesLit { .. } => declarations.extend(declared(vec![
+                        n.byte_array,
+                        n.byte_array_mk,
+                        n.array_mk,
+                        n.uint8,
+                        n.uint8_of_nat,
+                        n.list_nil,
+                        n.list_cons,
+                    ])),
+                    Expr::StrLit { .. } => declarations.extend(declared(vec![
+                        n.string,
+                        n.string_of_list,
+                        n.char,
+                        n.char_of_nat,
+                        n.list_nil,
+                        n.list_cons,
+                    ])),
                     _ => (),
                 }
             }
@@ -232,7 +223,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                 let d = store.declars[index as usize];
                 roots(d, &mut expressions, false);
                 if matches!(d, Declar::Quot(_)) {
-                    declarations.extend(self.names.eq);
+                    declarations.extend(declared(vec![n.eq]));
                     for n in [self.names.quot, self.names.quot_mk].into_iter().flatten() {
                         if n.decl_idx().is_some_and(|i| i < index) {
                             declarations.push(n);
@@ -475,6 +466,7 @@ impl<'a> Convert<'a> {
                     num_nested: i.num_nested,
                     recursive: i.is_rec,
                     reflexive: i.is_reflexive,
+                    flags: i.flags,
                 }),
                 Declar::Ctor(c) => out.constructors.push(kernel::Constructor {
                     name: self.name(c.info.name),

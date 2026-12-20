@@ -196,6 +196,7 @@ fn inductive(
             num_nested: 0,
             recursive: false,
             reflexive: Some(false),
+            flags: None,
         }],
         constructors,
         recursors: Vec::new(),

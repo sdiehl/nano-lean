@@ -1,7 +1,7 @@
 use super::{Closure, Evaluator, Instance, Thunk, Value, inductive};
 use crate::kernel::prelude::*;
 use crate::kernel::{primitive::NatOp, quotient::Eliminator};
-use crate::term::names::{NAT_ZERO, QUOT_MK, QUOT_MK_ARITY};
+use crate::term::names::{BYTE_ARRAY, NAT_ZERO, QUOT_MK, QUOT_MK_ARITY};
 use std::mem::take;
 
 const VISITED_LIMIT: usize = 256;
@@ -139,6 +139,13 @@ impl Evaluator<'_, '_> {
                         continue;
                     }
                     let source = self.quote_value(&value);
+                    if let Expr::Bytes(b) = &source
+                        && *index == 0
+                        && *name == self.tc.builtin_name(BYTE_ARRAY)
+                    {
+                        current = Closure::closed(self.tc.byte_array_data(&b.0)?);
+                        continue;
+                    }
                     let source = if let Expr::Str(s) = source {
                         let e = self.tc.string_constructor(&s)?;
                         self.tc.whnf(&e)?

@@ -32,6 +32,7 @@ fn switch() -> InductiveBlock {
             num_nested: 0,
             recursive: false,
             reflexive: Some(false),
+            flags: None,
         }],
         constructors: ["left", "right"]
             .into_iter()
@@ -230,6 +231,7 @@ fn pack(prop: bool, proof_field: bool) -> Environment {
             num_nested: 0,
             recursive: false,
             reflexive: Some(false),
+            flags: None,
         }],
         constructors: vec![Constructor {
             name: "mk".into(),
@@ -337,6 +339,7 @@ fn indexed(prop: bool) -> Environment {
             num_nested: 0,
             recursive: false,
             reflexive: Some(false),
+            flags: None,
         }],
         constructors: vec![Constructor {
             name: "tag".into(),

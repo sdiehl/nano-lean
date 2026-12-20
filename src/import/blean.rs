@@ -187,7 +187,7 @@ pub fn import<'a>(arena: &'a Arena, bytes: &[u8]) -> Result<Store<'a>> {
 pub(super) fn read<'a>(
     arena: &'a Arena,
     bytes: &[u8],
-    base: Option<&Store<'a>>,
+    base: Option<&'a Store<'a>>,
 ) -> Result<Importer<'a>> {
     let c = blean::counts(bytes).map_err(corrupt)?;
     let v2 = bytes.starts_with(&MAGIC_V2);
@@ -279,6 +279,13 @@ impl<'a> Records<'a> {
             buf: Vec::new(),
             done: None,
         }
+    }
+
+    /// A sink whose records extend `base`, as [`super::extend`] reads an export.
+    pub fn on(arena: &'a Arena, base: &'a Store<'a>) -> Self {
+        let mut r = Self::new(arena, 0);
+        r.im = r.im.map(|im| im.on(base, 0));
+        r
     }
 
     /// Records `e` unless a record already failed.

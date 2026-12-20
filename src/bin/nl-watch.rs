@@ -2,9 +2,10 @@ use clap::Parser;
 use nano_lean::fast::{self, Checks, Config, Scope};
 use nano_lean::import;
 use nano_lean::term::arena::Arena;
+use nano_lean::term::intern::Store;
 use notify::{Event, RecursiveMode, Watcher};
 use olean_export::Env;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
@@ -202,20 +203,38 @@ enum Cycle {
     Passed,
     Failed,
     Interrupted,
+    /// More modules changed than the base leaves out, so it must be built again.
+    Rebase,
 }
 
-/// What stays loaded between cycles.
+/// What stays loaded between cycles. The base store holds every module outside `based`, which
+/// each cycle exports again on top of it. Once a module outside it changes, the base is built
+/// again without `hot`, every module that changed so far and those that import them.
 struct Watch {
     cli: Cli,
     config: Config,
     checks: Checks,
     search: Vec<PathBuf>,
     env: Option<Env>,
+    hot: BTreeSet<String>,
+    based: BTreeSet<String>,
+    /// Set when the base may hold a constant the environment no longer has.
+    stale: bool,
+    /// Set by a rebase, whose environment is already current.
+    current: bool,
 }
 
 impl Watch {
-    fn cycle(&mut self, rx: &Receiver<()>) -> Cycle {
+    fn cycle<'b>(
+        &mut self,
+        rx: &Receiver<()>,
+        arena: &'b Arena,
+        base: &mut Option<Store<'b>>,
+    ) -> Cycle {
         let t = Instant::now();
+        if std::mem::take(&mut self.current) {
+            return self.checked(rx, arena, base, t);
+        }
         show("building...", b"");
         let build = self
             .cli
@@ -231,33 +250,83 @@ impl Watch {
             return Cycle::Failed;
         }
         show("checking...", b"");
-        let cycle = self.check(rx).unwrap_or_else(|e| {
+        if let Err(e) = self.load() {
+            println!("{e}\nfailed, total {:.1?}", t.elapsed());
+            return Cycle::Failed;
+        }
+        self.checked(rx, arena, base, t)
+    }
+
+    fn checked<'b>(
+        &mut self,
+        rx: &Receiver<()>,
+        arena: &'b Arena,
+        base: &mut Option<Store<'b>>,
+        t: Instant,
+    ) -> Cycle {
+        let cycle = self.check(rx, arena, base).unwrap_or_else(|e| {
             println!("{e}");
             Cycle::Failed
         });
         match cycle {
             Cycle::Passed => println!("total {:.1?}", t.elapsed()),
             Cycle::Failed => println!("failed, total {:.1?}", t.elapsed()),
-            Cycle::Interrupted => {}
+            Cycle::Interrupted | Cycle::Rebase => {}
         }
         cycle
     }
 
-    fn check(&mut self, rx: &Receiver<()>) -> Result<Cycle, String> {
+    /// Opens or reloads the environment, adding what changed to `hot`.
+    fn load(&mut self) -> Result<(), String> {
         let olean = |e: olean_export::Error| format!("olean: {e}");
-        let env = match &mut self.env {
+        match &mut self.env {
             Some(env) => {
-                env.reload().map_err(olean)?;
-                env
+                let mut gone: BTreeSet<String> = env.modules.iter().cloned().collect();
+                let r = env.reload().map_err(olean)?;
+                self.hot.extend(r.modules);
+                env.modules.iter().for_each(|m| _ = gone.remove(m));
+                // A module gone from the imports leaves its constants behind in the base.
+                self.stale |= !gone.is_empty();
             }
             None => {
                 let roots: Vec<&str> = self.cli.modules.iter().map(String::as_str).collect();
                 let env = Env::open(&self.search, &roots, self.checks.threads).map_err(olean)?;
-                self.env.insert(env)
+                self.env = Some(env);
             }
+        }
+        Ok(())
+    }
+
+    fn check<'b>(
+        &mut self,
+        rx: &Receiver<()>,
+        arena: &'b Arena,
+        base: &mut Option<Store<'b>>,
+    ) -> Result<Cycle, String> {
+        let env = self.env.as_ref().expect("loaded before checking");
+        let hot = importers(env, &self.hot);
+        self.hot.extend(hot.iter().map(|&m| env.modules[m].clone()));
+        if base.is_some() && (self.stale || !self.hot.is_subset(&self.based)) {
+            self.current = true;
+            return Ok(Cycle::Rebase);
+        }
+        let fresh = base.is_none();
+        if fresh {
+            *base = Some(import::from_env_without(arena, env, &hot).map_err(|e| e.to_string())?);
+            self.based.clone_from(&self.hot);
+            self.stale = false;
+        }
+        let base = base.as_mut().expect("base built");
+        let child = Arena::new();
+        let store = match import::extend_env(&child, base, env, &hot) {
+            Ok(s) => s,
+            Err(_) if !fresh => {
+                self.stale = true;
+                self.current = true;
+                return Ok(Cycle::Rebase);
+            }
+            Err(e) => return Err(e.to_string()),
         };
-        let arena = Arena::new();
-        let store = import::from_env(&arena, env).map_err(|e| e.to_string())?;
         fast::release_import_memory(self.checks.threads);
         self.config.admit(&store).map_err(|e| e.to_string())?;
         let path = self.config.cache.as_deref().unwrap_or(Path::new(CACHE));
@@ -265,7 +334,8 @@ impl Watch {
             .checks
             .open_cache(&store, path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let indices: Vec<u32> = (0..store.declars.len() as u32).collect();
+        let from = if fresh { 0 } else { store.own };
+        let indices: Vec<u32> = (from..store.declars.len() as u32).collect();
         let stop = AtomicBool::new(false);
         let code = thread::scope(|sc| {
             let run = sc.spawn(|| {
@@ -282,7 +352,7 @@ impl Watch {
         });
         let stopped = stop.load(Relaxed);
         if let Some(c) = &cache {
-            c.save(path, stopped)
+            c.save(path, stopped || !fresh)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(match (stopped, code) {
@@ -291,6 +361,24 @@ impl Watch {
             (false, _) => Cycle::Failed,
         })
     }
+}
+
+/// The modules of `env` in `changed` or importing one, in load order.
+fn importers(env: &Env, changed: &BTreeSet<String>) -> Vec<usize> {
+    let index: HashMap<&str, usize> = env
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.as_str(), i))
+        .collect();
+    let mut hot = vec![false; env.modules.len()];
+    for m in 0..hot.len() {
+        hot[m] = changed.contains(&env.modules[m])
+            || env.imports[m]
+                .iter()
+                .any(|i| index.get(i.module.as_str()).is_some_and(|&j| hot[j]));
+    }
+    (0..hot.len()).filter(|&m| hot[m]).collect()
 }
 
 /// The search path Lake gives its tools, read once since each `lake` call costs seconds.
@@ -328,6 +416,10 @@ fn main() {
         checks,
         search,
         env: None,
+        hot: BTreeSet::new(),
+        based: BTreeSet::new(),
+        stale: false,
+        current: false,
     };
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |e: notify::Result<Event>| {
@@ -340,9 +432,14 @@ fn main() {
         .watch(Path::new("."), RecursiveMode::Recursive)
         .unwrap_or_else(|e| die(e));
     while !QUIT.load(Relaxed) {
-        match w.cycle(&rx) {
-            Cycle::Passed | Cycle::Failed => settle(&rx),
-            Cycle::Interrupted => while rx.recv_timeout(DEBOUNCE).is_ok() {},
+        let arena = Arena::new();
+        let mut base = None;
+        while !QUIT.load(Relaxed) {
+            match w.cycle(&rx, &arena, &mut base) {
+                Cycle::Passed | Cycle::Failed => settle(&rx),
+                Cycle::Interrupted => while rx.recv_timeout(DEBOUNCE).is_ok() {},
+                Cycle::Rebase => break,
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 use crate::error::{Result, invalid};
+use crate::term::decl::Flags;
 use serde_json::Value;
 
 pub const FORMAT_VERSION: &str = "3.1.0";
@@ -87,4 +88,24 @@ pub(crate) fn string(v: &Value) -> Result<&str> {
 
 pub(crate) fn boolean(v: &Value) -> Result<bool> {
     v.as_bool().ok_or_else(|| invalid("expected boolean"))
+}
+
+pub fn flags(t: &Value) -> Result<Option<Flags>> {
+    const KEYS: [(&str, u8); 5] = [
+        ("isImpredicative", Flags::IMPREDICATIVE),
+        ("isK", Flags::K),
+        ("hasProjections", Flags::PROJECTIONS),
+        ("hasEta", Flags::ETA),
+        ("hasLargeElim", Flags::LARGE_ELIM),
+    ];
+    if KEYS.iter().all(|(k, _)| t.get(k).is_none()) {
+        return Ok(None);
+    }
+    let mut bits = 0;
+    for (k, f) in KEYS {
+        if boolean(&t[k])? {
+            bits |= f;
+        }
+    }
+    Ok(Some(Flags::new(bits)))
 }

@@ -138,6 +138,7 @@ impl Checker<'_> {
         match (&a, &b) {
             (Expr::Nat(x), Expr::Nat(y)) => return Ok(x == y),
             (Expr::Str(x), Expr::Str(y)) => return Ok(x == y),
+            (Expr::Bytes(x), Expr::Bytes(y)) => return Ok(x == y),
             (Expr::Nat(n), _) => {
                 return self.nat_literal_eq(&n.0, &b);
             }

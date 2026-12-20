@@ -38,4 +38,15 @@ impl Recursor {
     pub(crate) fn large_params<T: PartialEq>(rec: &[T], ty: &[T]) -> bool {
         rec.len() == ty.len() + 1 && rec[1..] == *ty && !ty.contains(&rec[0])
     }
+
+    /// Lean's name for the elimination universe: `u`, else the first free `u_i`.
+    pub(crate) fn elim_universe(taken: impl Fn(&str) -> bool) -> String {
+        let mut u = "u".to_string();
+        let mut i = 1;
+        while taken(&u) {
+            u = format!("u_{i}");
+            i += 1;
+        }
+        u
+    }
 }

@@ -10,6 +10,20 @@
 - Hash `fx` keys at full width on 32-bit.
 - Add fuzz targets for blean and NDJSON.
 - Layer an import on a base store with `import::extend`.
+- Add `import::from_env_without` and `import::extend_env`.
+- Layer interners on the base instead of copying them.
+- Recheck only rebuilt modules and their importers in `nl-watch`.
+- Read format 3.2.0 in `nl-ref` and validate flags as Lean 4.38 does.
+- Gate reference projections and eta on 3.2.0 flags.
+- Check flagged nested blocks in `nl-ref`.
+- Require Lean's name for the elimination universe.
+- Add `flags` to `kernel::InductiveType` (breaking).
+- Mutate 3.2.0 inductive flags in `nl-mutate`.
+- Keep byte array literals native in `nl-ref`, as Lean does.
+- Intern builtin names whether or not an export mentions them.
+- Pass `--oracle-arg` through `nl-mutate` to the oracle.
+- Sweep 3.2.0 fixtures against `leanchecker` 4.38 in CI.
+- Report every failing fixture in CI sweeps.
 
 ## 0.4.9 (2026-12-20)
 

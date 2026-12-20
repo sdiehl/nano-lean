@@ -1,4 +1,4 @@
-reference: rejected: line 184: type mismatch:
+reference: rejected: line 183: type mismatch:
   expected: @["U1"]
   inferred: @["U2"]
 fast: rejected: bad_unit: declaration type mismatch

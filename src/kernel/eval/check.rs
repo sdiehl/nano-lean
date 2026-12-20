@@ -2,7 +2,7 @@ use super::{Evaluator, Frame, Summary, Thunk, Value};
 use crate::kernel::prelude::*;
 use crate::{
     syntax::Binder,
-    term::names::{NAT, NAT_SUCC, NAT_ZERO, STRING},
+    term::names::{BYTE_ARRAY, NAT, NAT_SUCC, NAT_ZERO, STRING},
 };
 use rustc_hash::FxHashSet;
 mod conv;
@@ -259,6 +259,7 @@ impl<'b, 'a> Session<'b, 'a> {
         let ty = match &*e.expr {
             Expr::Nat(_) => self.ev.tc.literal_type(NAT)?,
             Expr::Str(_) => self.ev.tc.literal_type(STRING)?,
+            Expr::Bytes(_) => self.ev.tc.literal_type(BYTE_ARRAY)?,
             Expr::Sort(u) => {
                 self.ev.tc.valid_level(u)?;
                 Expr::Sort(u.clone().succ()?)

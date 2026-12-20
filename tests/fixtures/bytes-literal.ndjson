@@ -20,7 +20,7 @@
 {"forallE":{"binderInfo":"default","body":10,"name":5,"type":2},"ie":11}
 {"ie":12,"lam":{"binderInfo":"default","body":7,"name":5,"type":11}}
 {"in":6,"str":{"pre":0,"str":"_rec"}}
-{"in":7,"str":{"pre":6,"str":"u"}}
+{"in":7,"str":{"pre":0,"str":"u"}}
 {"il":2,"param":7}
 {"ie":13,"sort":2}
 {"forallE":{"binderInfo":"default","body":13,"name":5,"type":1},"ie":14}

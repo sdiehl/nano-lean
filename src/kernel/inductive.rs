@@ -5,6 +5,7 @@ mod nested;
 mod reduce;
 mod validate;
 use crate::syntax::Binder;
+use crate::term::decl::Flags;
 use nested::NestedExpansion;
 use serde_json::Value;
 
@@ -20,6 +21,7 @@ pub struct InductiveType {
     pub num_nested: usize,
     pub recursive: bool,
     pub reflexive: Option<bool>,
+    pub flags: Option<Flags>,
 }
 
 #[derive(Clone, Debug)]
@@ -189,7 +191,7 @@ impl<'a> Telescope<'a> {
                 Some(&i) if i < k => Some(Expr::Var(Name::bound(d + k - 1 - i, 0))),
                 _ => None,
             },
-            Expr::Nat(_) | Expr::Str(_) | Expr::Sort(_) | Expr::Const(..) => None,
+            Expr::Nat(_) | Expr::Str(_) | Expr::Bytes(_) | Expr::Sort(_) | Expr::Const(..) => None,
             Expr::App(f, a) => {
                 let (f2, a2) = (self.close(f, k, d), self.close(a, k, d));
                 (!f2.ptr_eq(f) || !a2.ptr_eq(a)).then_some(Expr::App(f2, a2))
@@ -243,6 +245,15 @@ fn append_name(name: &str, suffix: &str) -> String {
         serde_json::to_string(&parts).expect("serializing strings cannot fail")
     } else {
         format!("{name}.{suffix}")
+    }
+}
+
+/// A one-segment name, encoded as `like` is.
+fn atom_name(like: &str, s: &str) -> String {
+    if serde_json::from_str::<Vec<Value>>(like).is_ok() {
+        serde_json::to_string(&[s]).expect("serializing strings cannot fail")
+    } else {
+        s.into()
     }
 }
 

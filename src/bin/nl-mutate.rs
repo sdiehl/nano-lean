@@ -32,12 +32,21 @@ struct Options {
     /// Also compare against an external kernel that exits 0 to accept and 1 to reject
     #[arg(long, value_name = "PROGRAM")]
     oracle: Option<PathBuf>,
+    /// An argument the oracle gets before the export, such as `--from-export` for leanchecker
+    #[arg(
+        long,
+        value_name = "ARG",
+        allow_hyphen_values = true,
+        requires = "oracle"
+    )]
+    oracle_arg: Vec<String>,
     #[arg(value_name = "FILE.ndjson")]
     path: PathBuf,
 }
 
 struct Oracle {
     program: PathBuf,
+    args: Vec<String>,
     file: PathBuf,
     timeout: Duration,
 }
@@ -47,6 +56,7 @@ impl Oracle {
     fn run(&self, lines: &[Value]) -> Option<bool> {
         fs::write(&self.file, mutate::render(lines)).ok()?;
         let mut child = Command::new(&self.program)
+            .args(&self.args)
             .arg(&self.file)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -115,6 +125,7 @@ fn judge(
 /// rejects where nl accepts, is an error, so a broken oracle never passes for agreement.
 fn oracle_for(
     program: Option<&Path>,
+    args: &[String],
     lines: &[Value],
     baseline: &Verdicts,
     timeout: Duration,
@@ -124,6 +135,7 @@ fn oracle_for(
     };
     let o = Oracle {
         program: program.to_path_buf(),
+        args: args.to_vec(),
         file: std::env::temp_dir().join(format!("nl-mutate-{}.ndjson", std::process::id())),
         timeout,
     };
@@ -165,7 +177,13 @@ fn main() -> ExitCode {
         eprint!("baseline disagrees\n{baseline}");
         return ExitCode::FAILURE;
     }
-    let oracle = match oracle_for(o.oracle.as_deref(), &lines, &baseline, budget * 10) {
+    let oracle = match oracle_for(
+        o.oracle.as_deref(),
+        &o.oracle_arg,
+        &lines,
+        &baseline,
+        budget * 10,
+    ) {
         Ok(oracle) => oracle,
         Err(e) => {
             eprintln!("{}: {e}", o.path.display());

@@ -74,7 +74,11 @@ impl Session<'_, '_> {
         }
         let status = match &*head.expr {
             Expr::Const(name, levels) => self.summary(name, levels)?.result(arity),
-            Expr::Sort(_) | Expr::Pi(..) | Expr::Nat(_) | Expr::Str(_) if arity == 0 => Some(false),
+            Expr::Sort(_) | Expr::Pi(..) | Expr::Nat(_) | Expr::Str(_) | Expr::Bytes(_)
+                if arity == 0 =>
+            {
+                Some(false)
+            }
             _ => None,
         };
         if self.proof_status.len() >= 16_384 {

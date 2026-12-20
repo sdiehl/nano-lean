@@ -135,6 +135,7 @@ impl Session<'_, '_> {
             (Expr::Sort(a), Expr::Sort(b)) => a.equivalent(b)?,
             (Expr::Nat(a), Expr::Nat(b)) => a == b,
             (Expr::Str(a), Expr::Str(b)) => a == b,
+            (Expr::Bytes(a), Expr::Bytes(b)) => a == b,
             (Expr::Var(a), Expr::Var(b)) => a == b,
             (Expr::Const(an, au), Expr::Const(bn, bu)) if an == bn && au.len() == bu.len() => {
                 let mut equal = true;

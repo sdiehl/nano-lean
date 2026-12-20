@@ -423,8 +423,8 @@ impl<'a> Importer<'a> {
 
     /// Continues `base`: its nodes stay shared, so equal terms keep one pointer, and its
     /// declarations keep their indices ahead of the new ones.
-    pub(super) fn on(mut self, base: &Store<'a>, bytes: usize) -> Self {
-        self.dag = base.dag.clone();
+    pub(super) fn on(mut self, base: &'a Store<'a>, bytes: usize) -> Self {
+        self.dag = base.dag.layer();
         self.dag.reserve(bytes / BYTES_PER_LINE);
         (self.anon, self.zero) = (base.anon, base.zero);
         self.names = Table::new(vec![Some(base.anon)]);
@@ -997,7 +997,7 @@ impl<'a> Importer<'a> {
         self.stats.expressions = self.exprs.filled();
         self.names = Table::new(Vec::new());
         self.levels = Table::new(Vec::new());
-        let names = Names::build(&self.dag, self.anon);
+        let names = Names::build(&mut self.dag, self.arena, self.anon);
         for n in [names.quot, names.quot_mk, names.quot_lift, names.quot_ind]
             .into_iter()
             .flatten()
@@ -1013,12 +1013,7 @@ impl<'a> Importer<'a> {
             && self.deps.out.ends.len() == self.declars.len()
             && self.exprs.sparse.is_empty())
         .then_some(self.deps.out);
-        let flagged = self
-            .declars
-            .iter()
-            .any(|d| matches!(d, Declar::Ind(t) if t.flags.is_some()));
         let store = Store {
-            flagged,
             dag: self.dag,
             anon: self.anon,
             zero: self.zero,
