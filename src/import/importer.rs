@@ -1,3 +1,6 @@
+// The parallel scan pipeline uses these; without `native` the importer runs serially.
+#![cfg_attr(not(feature = "native"), allow(dead_code))]
+use super::prelude::Cmp;
 use super::scan::{self, Batch, Line, Scanned};
 use crate::checker::bytes;
 use crate::error::{Result, invalid, unsupported};
@@ -6,7 +9,7 @@ use crate::term::FxHashMap;
 use crate::term::arena::Arena;
 use crate::term::decl::Declar;
 use crate::term::expr::{Expr, LetData, Meta, NLB_MASK, mk};
-use crate::term::intern::{Block, Dag, Deps, Names, Stats, Store};
+use crate::term::intern::{Block, Dag, Deps, Layer, Names, Stats, Store};
 use crate::term::level::{IMAX_HASH, Level, MAX_HASH, PARAM_HASH, SUCC_HASH};
 use crate::term::name::{NUM_HASH, Name, STR_HASH};
 use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
@@ -21,6 +24,7 @@ const AHEAD_NODES: usize = 8;
 
 /// Hints that `p` will be read soon. A hint reads nothing, so any address is allowed.
 #[inline(always)]
+#[cfg_attr(target_family = "wasm", allow(unused_variables))]
 fn prefetch<T>(p: *const T) {
     #[cfg(target_arch = "aarch64")]
     // SAFETY: `prfm` is a hint that never faults and changes no state.
@@ -53,6 +57,11 @@ pub(super) struct Importer<'a> {
     track: bool,
     pub(super) imported: u64,
     own: u32,
+    /// Declarations taken from a base store, which an export may repeat if `same` finds the
+    /// repeat equal.
+    pub(super) base: u32,
+    pub(super) same: Cmp<'a, 'a>,
+    pub(super) marked: Vec<NamePtr<'a>>,
 }
 
 /// Records which earlier declarations each declaration's lines reach. Every node keeps a summary
@@ -406,7 +415,26 @@ impl<'a> Importer<'a> {
             track: bytes == 0 || bytes >= RECORD_BYTES,
             imported: 0,
             own: 0,
+            base: 0,
+            same: Cmp::default(),
+            marked: Vec::new(),
         }
+    }
+
+    /// Continues `base`: its nodes stay shared, so equal terms keep one pointer, and its
+    /// declarations keep their indices ahead of the new ones.
+    pub(super) fn on(mut self, base: &Store<'a>, bytes: usize) -> Self {
+        self.dag = base.dag.clone();
+        self.dag.reserve(bytes / BYTES_PER_LINE);
+        (self.anon, self.zero) = (base.anon, base.zero);
+        self.names = Table::new(vec![Some(base.anon)]);
+        self.levels = Table::new(vec![Some(base.zero)]);
+        self.declars.clone_from(&base.declars);
+        self.blocks.clone_from(&base.blocks);
+        self.track = false;
+        self.base = base.declars.len() as u32;
+        self.own = self.base;
+        self
     }
 
     pub(super) fn lines(&mut self, bytes: &[u8], n: &mut usize) -> Result<()> {
@@ -1000,6 +1028,7 @@ impl<'a> Importer<'a> {
             names,
             stats: self.stats,
             deps,
+            layer: Layer(self.marked),
         };
         super::primitives::check(&store)?;
         Ok(store)

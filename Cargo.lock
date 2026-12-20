@@ -296,9 +296,9 @@ dependencies = [
 
 [[package]]
 name = "dashu-int"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64a0490b40a6a3f6427970035f17f76fd59c01d3cd9f9140809672863a0d64c8"
+checksum = "f109e2392e342d227cb95ff9120ccaef8ce8d93c8f98587fa22dd3a9b7c770a4"
 dependencies = [
  "cfg-if",
  "dashu-base",
@@ -851,9 +851,9 @@ checksum = "da038d8d8338082be2ca0d8ecd3f096233c7f2b69e69be0e6fbb2c8b193336a4"
 
 [[package]]
 name = "olean-export"
-version = "0.9.1"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fec2ff872a43e2bba5d7fd357b11dfaf5ea7269fd11356d6cec206419f38c8c5"
+checksum = "15a71bb0c9792e3908dd08fda7b8d1d773a45616538684a0b2eea4551a272dd6"
 dependencies = [
  "blake3",
  "clap",

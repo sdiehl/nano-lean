@@ -1,3 +1,5 @@
+// The parallel scan pipeline uses these; without `native` the importer runs serially.
+#![cfg_attr(not(feature = "native"), allow(dead_code))]
 use crate::term::decl::Hint;
 
 /// A scanned line. A string name holds the byte range of its text within the line.

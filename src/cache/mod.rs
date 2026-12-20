@@ -8,9 +8,9 @@
 mod key;
 
 use crate::checker::Core;
+use crate::import::{Mapped, map_file};
 use crate::term::intern::Store;
 use key::Keys;
-use memmap2::Mmap;
 use olean_export::accepted::{self, Section};
 use std::fs::{self, File};
 use std::io;
@@ -28,7 +28,7 @@ const BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), " ", env!("NL_SOURCE_HASH
 pub struct Cache<'a> {
     keys: Keys<'a>,
     tag: Key,
-    map: Option<(Mmap, Range<usize>)>,
+    map: Option<(Mapped, Range<usize>)>,
     pub audit: bool,
     pub hits: AtomicUsize,
     accepted: Mutex<Vec<Key>>,
@@ -56,7 +56,7 @@ impl<'a> Cache<'a> {
         let map = match File::open(path) {
             Ok(f) => {
                 // SAFETY: writers replace the file by rename, so the mapped inode never changes.
-                let m = unsafe { Mmap::map(&f)? };
+                let m = unsafe { map_file(&f)? };
                 let keys = ours(&m, &tag).map(|keys| {
                     let start = keys.as_ptr() as usize - m.as_ptr() as usize;
                     start..start + keys.len() * 32

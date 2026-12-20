@@ -4,10 +4,13 @@ use crate::term::FxHashMap;
 use crate::term::ptr::{ExprPtr, LevelsPtr, NamePtr};
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
+#[cfg(target_pointer_width = "64")]
 use rustc_hash::FxBuildHasher;
 use std::borrow::Borrow;
 use std::cell::RefCell;
-use std::hash::{BuildHasher, Hash, Hasher};
+#[cfg(target_pointer_width = "64")]
+use std::hash::BuildHasher;
+use std::hash::{Hash, Hasher};
 use std::mem::{MaybeUninit, replace, swap, take, transmute};
 use std::num::NonZeroUsize;
 use std::ops::{Deref, Index, IndexMut};
@@ -306,7 +309,12 @@ const RECYCLE_KEEP: usize = 1 << 13;
 
 #[inline]
 pub(super) fn fx<K: Hash + ?Sized>(k: &K) -> u64 {
-    FxBuildHasher.hash_one(k)
+    #[cfg(target_pointer_width = "64")]
+    return FxBuildHasher.hash_one(k);
+    // rustc-hash's FxHasher is usize wide, so on narrower targets it would disagree with
+    // `fx_at` and memo tables would probe away from where entries were stored.
+    #[cfg(not(target_pointer_width = "64"))]
+    fx_at(FX_K, k)
 }
 
 /// The multiplier of `fx`, kept in a field by hot callers since loading it is one instruction
@@ -327,8 +335,20 @@ struct FxAt {
 }
 
 impl Hasher for FxAt {
+    #[cfg(target_pointer_width = "64")]
     fn write(&mut self, _: &[u8]) {
         unimplemented!("fx_at hashes words only")
+    }
+
+    /// `fx` is `fx_at` on narrower targets, so it takes every key there.
+    #[cfg(not(target_pointer_width = "64"))]
+    fn write(&mut self, bytes: &[u8]) {
+        for c in bytes.chunks(8) {
+            let mut w = [0u8; 8];
+            w[..c.len()].copy_from_slice(c);
+            self.write_u64(u64::from_le_bytes(w));
+        }
+        self.write_u64(bytes.len() as u64);
     }
 
     #[inline(always)]
@@ -520,6 +540,7 @@ impl<K, V, const BITS: u32> Default for Lossy<K, V, BITS> {
     }
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<(u32, MaybeUninit<((NonZeroUsize, usize), Env<'_>)>)>() == 32);
 
 const LOSSY_MIN: usize = 1 << 10;

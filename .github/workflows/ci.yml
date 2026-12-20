@@ -23,6 +23,40 @@ jobs:
       - run: cargo test --locked --lib --features closed-prefix,neutral-cache,vstats,memocheck
       - run: cargo test --locked --doc
 
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: clippy
+          targets: wasm32-wasip1
+      - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      - run: cargo test --locked --no-default-features --lib --test verdicts
+      - run: cargo build --locked --no-default-features --lib --target wasm32-wasip1
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: Seed corpora from the fixtures
+        run: |
+          mkdir -p fuzz/corpus/blean fuzz/corpus/ndjson
+          cp tests/fixtures/blean/*.blean fuzz/corpus/blean/
+          find tests/fixtures -name '*.ndjson' -exec cp {} fuzz/corpus/ndjson/ \;
+      - name: Smoke run each target
+        run: |
+          for t in blean ndjson; do
+            cargo fuzz run "$t" -O -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
   differential:
     runs-on: ubuntu-latest
     steps:

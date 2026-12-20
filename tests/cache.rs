@@ -76,16 +76,18 @@ fn rerun_hits_and_edits_invalidate_dependents_only() {
 
 #[test]
 fn keys_match_across_ndjson_and_blean() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join("accepted.bin");
-    nl_fast(&cache, &[], Path::new(&format!("{FIXTURES}/nested.ndjson")));
-    let blean = nl_fast(
-        &cache,
-        &[],
-        Path::new(&format!("{FIXTURES}/blean/nested.blean")),
-    );
-    assert!(blean.status.success(), "{blean:?}");
-    assert_eq!(hits(&blean), 17);
+    for (name, decls) in [("nested", 17), ("bytes-literal", 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("accepted.bin");
+        nl_fast(&cache, &[], Path::new(&format!("{FIXTURES}/{name}.ndjson")));
+        let blean = nl_fast(
+            &cache,
+            &[],
+            Path::new(&format!("{FIXTURES}/blean/{name}.blean")),
+        );
+        assert!(blean.status.success(), "{name}: {blean:?}");
+        assert_eq!(hits(&blean), decls, "{name}");
+    }
 }
 
 #[test]

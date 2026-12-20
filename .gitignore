@@ -5,3 +5,8 @@
 !/scripts/pgo.sh
 /reports/
 /benches/fixtures/
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage
+/fuzz/Cargo.lock

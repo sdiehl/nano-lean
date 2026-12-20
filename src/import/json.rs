@@ -236,8 +236,15 @@ impl<'a> Importer<'a> {
 
     fn add_declar(&mut self, d: Declar<'a>) -> Result<()> {
         let n = d.name();
-        if n.decl_idx().is_some() {
+        if let Some(i) = n.decl_idx() {
+            if i < self.base && self.same.declar(self.declars[i as usize], d) {
+                self.same.todo.clear();
+                return Ok(());
+            }
             return Err(invalid(format!("duplicate declaration {n}")));
+        }
+        if self.base > 0 {
+            self.marked.push(n);
         }
         n.set_decl_idx(self.declars.len() as u32);
         self.declars.push(d);
@@ -315,9 +322,17 @@ impl<'a> Importer<'a> {
             self.add_declar(Declar::Ctor(ctor))?;
         }
         let ctors_end = self.declars.len() as u32;
-        for r in array(&d["recs"])? {
+        let recs = array(&d["recs"])?;
+        for r in recs {
             let rec = self.recursor(r)?;
             self.add_declar(Declar::Rec(rec))?;
+        }
+        let added = self.declars.len() - start as usize;
+        if added == 0 {
+            return Ok(());
+        }
+        if added != types.len() + array(&d["ctors"])?.len() + recs.len() {
+            return Err(invalid("inductive block repeats part of a base block"));
         }
         let block = Block {
             start,

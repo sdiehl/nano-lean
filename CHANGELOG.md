@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Bump `olean-export` to 0.10.0.
+- Read blean version 2.
+- Match reference keys for byte literals and flags.
+- Gate threads, mimalloc and mmap behind `native`.
+- Build the library for `wasm32-wasip1`.
+- Hash `fx` keys at full width on 32-bit.
+- Add fuzz targets for blean and NDJSON.
+- Layer an import on a base store with `import::extend`.
+
 ## 0.4.9 (2026-12-20)
 
 - Check byte array literals natively.

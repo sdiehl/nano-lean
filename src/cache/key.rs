@@ -3,6 +3,7 @@
 //! closure. Units are hashed on first use, by whichever check worker needs them.
 
 use super::Key;
+use crate::checker::bytes;
 use crate::resource::on_stack;
 use crate::term::FxHashMap;
 use crate::term::decl::{Declar, Hint, Info};
@@ -125,7 +126,6 @@ mod tag {
     pub const PROJ: u8 = 15;
     pub const NAT: u8 = 16;
     pub const STRLIT: u8 = 17;
-    pub const BYTESLIT: u8 = 28;
     pub const OWN: u8 = 18;
     pub const DEP: u8 = 19;
     pub const AXIOM: u8 = 20;
@@ -133,6 +133,8 @@ mod tag {
     pub const THM: u8 = 22;
     pub const DEF: u8 = 23;
     pub const OPAQUE: u8 = 24;
+    pub const IND_FLAGS: u8 = 28;
+    pub const BYTESLIT: u8 = 29;
     pub const IND: u8 = 25;
     pub const CTOR: u8 = 26;
     pub const REC: u8 = 27;
@@ -307,7 +309,7 @@ impl<'a> Enc<'a> {
             }
             Expr::BytesLit { s, .. } => {
                 self.buf.push(tag::BYTESLIT);
-                self.bytes(s.s.as_bytes());
+                self.bytes(&bytes::iter(s.s).collect::<Vec<_>>());
             }
             Expr::Local { .. } => return None,
         }
@@ -360,16 +362,18 @@ impl<'a> Enc<'a> {
                     &[
                         u32::from(x.is_rec),
                         x.num_nested as u32,
-                        x.is_reflexive.map_or(2, u32::from),
+                        // olean-export reads an absent flag, written only beside 3.2.0 flags, as false.
+                        x.is_reflexive.map_or(0, u32::from),
                         u32::from(x.num_params),
                         u32::from(x.num_indices),
                     ],
                 );
-                if let Some(f) = x.flags {
-                    self.record(tag::IND, &[u32::from(f.bits())]);
-                }
                 self.konsts(keys, x.all)?;
-                self.konsts(keys, x.ctors)
+                self.konsts(keys, x.ctors)?;
+                if let Some(f) = x.flags {
+                    self.record(tag::IND_FLAGS, &[u32::from(f.bits())]);
+                }
+                Some(())
             }
             Declar::Ctor(x) => {
                 self.info(keys, tag::CTOR, &x.info)?;

@@ -3,6 +3,7 @@ pub mod checker;
 pub mod emit;
 mod error;
 pub mod export;
+#[cfg(feature = "native")]
 pub mod fast;
 pub mod import;
 pub mod kernel;

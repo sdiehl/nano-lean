@@ -21,8 +21,13 @@ pub(crate) fn get(hex: &str, i: usize) -> Option<u8> {
 }
 
 pub(crate) fn of_utf8(s: &str) -> String {
-    s.bytes()
-        .fold(String::with_capacity(2 * s.len()), |mut h, b| {
+    of_bytes(s.as_bytes())
+}
+
+pub(crate) fn of_bytes(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(2 * bytes.len()), |mut h, b| {
             let _ = write!(h, "{b:02x}");
             h
         })

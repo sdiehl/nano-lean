@@ -1,0 +1,28 @@
+[package]
+name = "nano-lean-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+nano-lean = { path = ".." }
+
+# Prevent this from interfering with workspaces
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "blean"
+path = "fuzz_targets/blean.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "ndjson"
+path = "fuzz_targets/ndjson.rs"
+test = false
+doc = false

@@ -11,13 +11,13 @@ use crate::term::level::Level;
 use crate::term::name::Name;
 use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
 
-struct Cmp<'a, 'b> {
-    target: &'a Store<'a>,
-    reference: &'b Store<'b>,
+/// Structural equality of declarations across stores, memoized on node pairs.
+#[derive(Default)]
+pub(super) struct Cmp<'a, 'b> {
     names: FxHashSet<(NamePtr<'a>, NamePtr<'b>)>,
     exprs: FxHashSet<(ExprPtr<'a>, ExprPtr<'b>)>,
     queued: FxHashSet<(NamePtr<'a>, NamePtr<'b>)>,
-    todo: Vec<(NamePtr<'a>, NamePtr<'b>)>,
+    pub(super) todo: Vec<(NamePtr<'a>, NamePtr<'b>)>,
 }
 
 impl<'a, 'b> Cmp<'a, 'b> {
@@ -120,7 +120,7 @@ impl<'a, 'b> Cmp<'a, 'b> {
             && self.expr(a.ty, b.ty)
     }
 
-    fn declar(&mut self, a: Declar<'a>, b: Declar<'b>) -> bool {
+    pub(super) fn declar(&mut self, a: Declar<'a>, b: Declar<'b>) -> bool {
         use Declar::{Axiom, Ctor, Def, Ind, Opaque, Quot, Rec, Thm};
         self.info(a.info(), b.info())
             && match (a, b) {
@@ -176,14 +176,7 @@ impl<'a, 'b> Cmp<'a, 'b> {
 }
 
 pub(super) fn compare(target: &Store<'_>, reference: &Store<'_>) -> Result<()> {
-    let mut c = Cmp {
-        target,
-        reference,
-        names: FxHashSet::default(),
-        exprs: FxHashSet::default(),
-        queued: FxHashSet::default(),
-        todo: Vec::new(),
-    };
+    let mut c = Cmp::default();
     for ((path, a), (_, b)) in target.names.all().into_iter().zip(reference.names.all()) {
         let Some(a) = a.filter(|a| a.decl_idx().is_some()) else {
             continue;
@@ -201,10 +194,7 @@ pub(super) fn compare(target: &Store<'_>, reference: &Store<'_>) -> Result<()> {
         let Some(j) = b.decl_idx() else {
             return Err(invalid(format!("{a} is not in the trusted prelude")));
         };
-        let (x, y) = (
-            c.target.declars[i as usize],
-            c.reference.declars[j as usize],
-        );
+        let (x, y) = (target.declars[i as usize], reference.declars[j as usize]);
         if !c.declar(x, y) {
             return Err(invalid(format!("{a} differs from the trusted prelude")));
         }

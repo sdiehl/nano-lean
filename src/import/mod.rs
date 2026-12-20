@@ -6,47 +6,83 @@ mod primitives;
 mod scan;
 
 use crate::error::{Result, invalid};
+#[cfg(feature = "native")]
 use crate::term::FxHashMap;
 use crate::term::arena::Arena;
 use crate::term::decl::Declar;
 use crate::term::intern::Store;
 use importer::Importer;
+#[cfg(feature = "native")]
 use scan::Batch;
 use std::fs::File;
 use std::io::{self, Read};
+#[cfg(feature = "native")]
 use std::mem::replace;
+#[cfg(feature = "native")]
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "native")]
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+#[cfg(feature = "native")]
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
+#[cfg(feature = "native")]
 use std::thread;
 
+#[cfg(feature = "native")]
 const PAR_CHUNK: usize = 4 << 20;
 const CHUNK: usize = 16 << 20;
+#[cfg(feature = "native")]
 const READ_AHEAD: usize = 2;
+#[cfg(feature = "native")]
 /// Batches of dependency events the builder may run ahead of their replay.
 const RECORD_AHEAD: usize = 4;
+
+/// A whole file's bytes: mapped with `native`, read into memory without it.
+#[cfg(feature = "native")]
+pub(crate) type Mapped = memmap2::Mmap;
+#[cfg(not(feature = "native"))]
+pub(crate) type Mapped = Vec<u8>;
+
+/// # Safety
+///
+/// With `native` the file is mapped, so it must not be modified or truncated while mapped
+/// (truncation raises SIGBUS).
+pub(crate) unsafe fn map_file(file: &File) -> io::Result<Mapped> {
+    #[cfg(feature = "native")]
+    // SAFETY: the caller keeps the file unchanged while the map lives.
+    return unsafe { memmap2::Mmap::map(file) };
+    #[cfg(not(feature = "native"))]
+    {
+        let mut bytes = Vec::new();
+        (&*file).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
 
 pub fn import(arena: &Arena, path: impl AsRef<Path>) -> Result<Store<'_>> {
     import_with(arena, path, 1)
 }
 
 /// Like `import`, but an ndjson file is scanned by `threads - 1` helpers while this thread builds.
+/// Without `native`, `threads` is ignored.
+#[cfg_attr(not(feature = "native"), allow(unused_variables))]
 pub fn import_with(arena: &Arena, path: impl AsRef<Path>, threads: usize) -> Result<Store<'_>> {
     let file = File::open(path)?;
     let len = file.metadata()?.len() as usize;
     if let Some(map) = blean::map(&file)? {
-        let im = blean::read(arena, &map)?;
+        let im = blean::read(arena, &map, None)?;
         // The records are consumed, so unmap before the fill peaks.
         drop(map);
         return im.finish();
     }
+    #[cfg(feature = "native")]
     if threads > 1 && len > 2 * PAR_CHUNK {
         return import_lines(arena, &file, len, threads - 1, PAR_CHUNK, len);
     }
     import_reader(arena, file, len)
 }
 
+#[cfg(feature = "native")]
 struct Ready {
     batches: FxHashMap<usize, Batch>,
     spent: Vec<Batch>,
@@ -54,6 +90,7 @@ struct Ready {
     closed: bool,
 }
 
+#[cfg(feature = "native")]
 /// Scanners take chunks in any order and park them, at most `ahead` past the builder.
 struct Pipe {
     ready: Mutex<Ready>,
@@ -62,6 +99,7 @@ struct Pipe {
     ahead: usize,
 }
 
+#[cfg(feature = "native")]
 impl Pipe {
     fn put(&self, k: usize, b: Batch) -> bool {
         let mut r = self.ready.lock().unwrap_or_else(PoisonError::into_inner);
@@ -105,6 +143,7 @@ impl Pipe {
     }
 }
 
+#[cfg(feature = "native")]
 /// Scanners read and scan fixed chunks with positioned reads, this thread builds in order, and
 /// one more replays the dependencies it logs. `hint` sizes the tables and is 0 for unknown.
 fn import_lines<'a>(
@@ -197,6 +236,7 @@ fn import_lines<'a>(
 
 /// Large or unsized inputs are read on a second thread, so read syscalls and disk waits
 /// overlap with parsing instead of sitting on its path.
+#[cfg(feature = "native")]
 pub fn import_reader(arena: &Arena, r: impl Read + Send, len: usize) -> Result<Store<'_>> {
     if len != 0 && len <= 2 * CHUNK {
         return import_serial(arena, r, len);
@@ -216,6 +256,13 @@ pub fn import_reader(arena: &Arena, r: impl Read + Send, len: usize) -> Result<S
     })
 }
 
+/// Without `native` there are no threads, so every input is read on this one.
+#[cfg(not(feature = "native"))]
+pub fn import_reader(arena: &Arena, r: impl Read + Send, len: usize) -> Result<Store<'_>> {
+    import_serial(arena, r, len)
+}
+
+#[cfg(feature = "native")]
 /// Sends blocks cut at line ends, carrying each partial last line into the next buffer.
 fn read_blocks(
     mut r: impl Read,
@@ -303,6 +350,24 @@ pub fn import_bytes<'a>(arena: &'a Arena, bytes: &[u8]) -> Result<Store<'a>> {
     im.finish_lines(n)
 }
 
+/// Imports an export on top of `base`: repeats of its declarations are checked equal and
+/// skipped, and the rest follow them, so `own` is where the new declarations start. The base is
+/// borrowed exclusively because the two stores mark declarations in the name nodes they share.
+pub fn extend<'t, 'a: 't>(
+    arena: &'t Arena,
+    base: &'t mut Store<'a>,
+    bytes: &[u8],
+) -> Result<Store<'t>> {
+    let base: &'t Store<'t> = base;
+    if blean::sniff(bytes) {
+        return blean::read(arena, bytes, Some(base))?.finish();
+    }
+    let mut im = Importer::new(arena, bytes.len()).on(base, bytes.len());
+    let mut n = 0;
+    im.lines(bytes, &mut n)?;
+    im.finish_lines(n)
+}
+
 /// Loads `roots` and their imports from `.olean` files on `search`, as a blean export would.
 /// Given `targets`, the store holds only their cone, and proofs outside it stay undecoded.
 pub fn olean<'a>(
@@ -370,6 +435,7 @@ pub fn check_axioms(store: &Store<'_>, permitted: &[String]) -> Result<()> {
 }
 
 #[cfg(test)]
+#[cfg(feature = "native")]
 mod tests {
     use super::*;
     use crate::term::expr::Expr;

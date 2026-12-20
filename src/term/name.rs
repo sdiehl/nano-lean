@@ -105,6 +105,10 @@ impl<'a> NameNode<'a> {
         self.decl.store(idx, Relaxed);
     }
 
+    pub(crate) fn clear_decl_idx(&self) {
+        self.decl.store(NO_DECL, Relaxed);
+    }
+
     #[inline]
     pub fn nat_red(&self) -> Option<NatRed> {
         REDS[..NatRed::Size as usize]

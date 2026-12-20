@@ -1,17 +1,19 @@
 //! Blean reader. Rare metadata and declaration records are rendered as NDJSON to share its validation.
 
+use super::Mapped;
 use super::importer::{BYTES_PER_LINE, Importer};
+use crate::checker::bytes;
 use crate::error::{ExportError, Result, invalid};
 use crate::term::arena::Arena;
 use crate::term::intern::Store;
-use memmap2::{Advice, Mmap};
+use olean_export::record::{Decl, IndFlags};
 use olean_export::{Counts, Record, Sink, blean, ndjson::Ndjson};
 use serde_json::Value;
 use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, Read, Seek};
 
-pub use olean_export::blean::{MAGIC, sniff};
+pub use olean_export::blean::{MAGIC, MAGIC_V2, sniff};
 
 /// `Record` variant indices, which postcard writes as the tag.
 mod tag {
@@ -35,7 +37,11 @@ mod tag {
     pub const MDATA: u32 = 17;
     pub const DECL: u32 = 18;
     pub const END: u32 = 19;
+    pub const BYTES: u32 = 20;
 }
+
+/// A version 2 flag byte sets this bit when the type carries flags.
+const HAS_FLAGS: u8 = 0x20;
 
 const BINDERS: u32 = 4;
 const INFO_HASH_BYTES: usize = 8;
@@ -148,6 +154,21 @@ impl<'b> Cur<'b> {
         self.at = self.b.len() - rest.len();
         Ok(r)
     }
+
+    /// Version 2 follows an inductive record with one flag byte per type.
+    fn flags(&mut self, r: &mut Record<'_>) -> Result<()> {
+        let Record::Decl(Decl::Inductive { types, .. }) = r else {
+            return Ok(());
+        };
+        for t in types.iter_mut() {
+            t.flags = match self.byte()? {
+                0 => None,
+                b @ HAS_FLAGS..=0x3f => IndFlags::from_bits(b ^ HAS_FLAGS),
+                _ => return Err(invalid("blean: bad inductive flags")),
+            };
+        }
+        Ok(())
+    }
 }
 
 fn records(c: &Counts) -> usize {
@@ -160,13 +181,22 @@ fn take_id(next: &mut u32) -> u32 {
 }
 
 pub fn import<'a>(arena: &'a Arena, bytes: &[u8]) -> Result<Store<'a>> {
-    read(arena, bytes)?.finish()
+    read(arena, bytes, None)?.finish()
 }
 
-pub(super) fn read<'a>(arena: &'a Arena, bytes: &[u8]) -> Result<Importer<'a>> {
+pub(super) fn read<'a>(
+    arena: &'a Arena,
+    bytes: &[u8],
+    base: Option<&Store<'a>>,
+) -> Result<Importer<'a>> {
     let c = blean::counts(bytes).map_err(corrupt)?;
+    let v2 = bytes.starts_with(&MAGIC_V2);
     // Every record takes at least a byte, so a damaged tail cannot ask for more than the file holds.
-    let mut im = Importer::new(arena, records(&c).min(bytes.len()) * BYTES_PER_LINE);
+    let lines = records(&c).min(bytes.len()) * BYTES_PER_LINE;
+    let mut im = Importer::new(arena, lines);
+    if let Some(b) = base {
+        im = im.on(b, lines);
+    }
     let mut cur = Cur {
         b: &bytes[MAGIC.len()..],
         at: 0,
@@ -183,7 +213,10 @@ pub(super) fn read<'a>(arena: &'a Arena, bytes: &[u8]) -> Result<Importer<'a>> {
         let done = match t {
             tag::META if n > 0 => Err(invalid("metadata after the first record")),
             tag::META | tag::DECL => {
-                let r = cur.record(start)?;
+                let mut r = cur.record(start)?;
+                if v2 {
+                    cur.flags(&mut r)?;
+                }
                 line(&r, &mut buf).and_then(|v| im.general(&v, n == 0))
             }
             tag::END => {
@@ -300,6 +333,7 @@ impl<'a> Records<'a> {
             } => im.do_let(i, *name, *ty, *value, *body, *nondep),
             Record::Nat(d) => im.do_nat(i, d),
             Record::Str(s) => im.do_strlit(i, s),
+            Record::Bytes(b) => im.do_byteslit(i, &bytes::of_bytes(b)),
             Record::Proj {
                 type_name,
                 idx,
@@ -355,6 +389,10 @@ fn expr(im: &mut Importer<'_>, cur: &mut Cur<'_>, us: &mut Vec<u32>, t: u32, i: 
         }
         tag::NAT => im.do_nat(i, cur.str()?),
         tag::STR => im.do_strlit(i, cur.str()?),
+        tag::BYTES => {
+            let n = cur.u32()? as usize;
+            im.do_byteslit(i, &bytes::of_bytes(cur.take(n)?))
+        }
         tag::PROJ => {
             let (n, idx) = (cur.u32()?, cur.u64()?);
             im.do_proj(i, n, idx, cur.u32()?)
@@ -364,16 +402,19 @@ fn expr(im: &mut Importer<'_>, cur: &mut Cur<'_>, us: &mut Vec<u32>, t: u32, i: 
     }
 }
 
-pub(super) fn map(file: &File) -> io::Result<Option<Mmap>> {
+pub(super) fn map(file: &File) -> io::Result<Option<Mapped>> {
     let mut head = [0; MAGIC.len()];
-    if (&*file).read_exact(&mut head).is_err() || head != MAGIC {
+    if (&*file).read_exact(&mut head).is_err() || !sniff(&head) {
         (&*file).rewind()?;
         return Ok(None);
     }
     // SAFETY: the export must not be modified or truncated while mapped (truncation raises SIGBUS).
-    let map = unsafe { Mmap::map(file)? };
-    map.advise(Advice::Sequential).ok();
-    map.advise(Advice::WillNeed).ok();
+    let map = unsafe { super::map_file(file)? };
+    #[cfg(feature = "native")]
+    {
+        map.advise(memmap2::Advice::Sequential).ok();
+        map.advise(memmap2::Advice::WillNeed).ok();
+    }
     Ok(Some(map))
 }
 
@@ -390,6 +431,7 @@ mod tests {
         sink.finish()
     }
 
+    use crate::term::decl::{Declar, Flags};
     use crate::term::expr::Expr;
     use crate::term::level::Level;
     use crate::term::ptr::{ExprPtr, LevelPtr};
@@ -465,7 +507,7 @@ mod tests {
         }
     }
 
-    type Summary = ([usize; 4], Vec<(String, u64, Option<u64>)>);
+    type Summary = ([usize; 4], Vec<(String, u64, Option<u64>, Option<u8>)>);
 
     fn summary(fp: &mut Fp, r: Result<Store<'_>>) -> Option<Summary> {
         let s = r.ok()?;
@@ -476,7 +518,11 @@ mod tests {
             .iter()
             .map(|d| {
                 let value = d.unfoldable().map(|(v, _)| fp.expr(v));
-                (d.name().to_string(), fp.expr(d.ty()), value)
+                let flags = match d {
+                    Declar::Ind(t) => t.flags.map(Flags::bits),
+                    _ => None,
+                };
+                (d.name().to_string(), fp.expr(d.ty()), value, flags)
             })
             .collect();
         Some((
@@ -485,7 +531,8 @@ mod tests {
         ))
     }
 
-    const FIXTURES: [&[u8]; 5] = [
+    const FIXTURES: [&[u8]; 6] = [
+        include_bytes!("../../tests/fixtures/blean/bytes-literal.blean"),
         include_bytes!("../../tests/fixtures/blean/invalid-nested-parameter.blean"),
         include_bytes!("../../tests/fixtures/blean/mutual.blean"),
         include_bytes!("../../tests/fixtures/blean/nested.blean"),

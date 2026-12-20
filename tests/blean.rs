@@ -35,6 +35,7 @@ macro_rules! same {
 }
 
 same! {
+    bytes_literal: "bytes-literal",
     mutual: "mutual",
     nested: "nested",
     primitives: "primitives",

@@ -88,6 +88,12 @@ impl<'a, T: ?Sized + Keyed> Interner<'a, T> {
     }
 }
 
+impl<T: ?Sized> Clone for Interner<'_, T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
 impl<T: ?Sized + Keyed> Default for Interner<'_, T> {
     fn default() -> Self {
         Self::new()
@@ -96,7 +102,7 @@ impl<T: ?Sized + Keyed> Default for Interner<'_, T> {
 
 const LINES_PER_NAME: usize = 16;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Dag<'a> {
     pub names: Interner<'a, NameNode<'a>>,
     pub strings: Interner<'a, StrNode<'a>>,
@@ -114,6 +120,12 @@ impl<'a> Dag<'a> {
             strings: Interner::with_capacity(lines / LINES_PER_NAME),
             ..Self::default()
         }
+    }
+
+    /// Room for `lines` more lines, as `with_capacity` gives a fresh one.
+    pub fn reserve(&mut self, lines: usize) {
+        self.names.reserve(lines / LINES_PER_NAME);
+        self.strings.reserve(lines / LINES_PER_NAME);
     }
 
     pub fn find_name<'b>(&self, n: &Name<'b>) -> Option<NamePtr<'a>>
@@ -366,4 +378,18 @@ pub struct Store<'a> {
     pub deps: Option<Deps<'a>>,
     /// Inductives carry format 3.2.0 flags, which the reference kernel cannot honour.
     pub flagged: bool,
+    pub layer: Layer<'a>,
+}
+
+/// The names a store layered on a base declared, some in nodes the base shares. Dropping the
+/// store forgets them, so the base and later layers see only their own declarations.
+#[derive(Default)]
+pub struct Layer<'a>(pub(crate) Vec<NamePtr<'a>>);
+
+impl Drop for Layer<'_> {
+    fn drop(&mut self) {
+        for n in &self.0 {
+            n.clear_decl_idx();
+        }
+    }
 }

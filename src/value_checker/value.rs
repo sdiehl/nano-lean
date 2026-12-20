@@ -310,9 +310,12 @@ pub fn addr(v: V<'_>) -> NonZeroUsize {
     NonNull::from(v).addr()
 }
 
-const _: () = assert!(size_of::<EnvObj<'_>>() == 32);
-
-const _: () = assert!(size_of::<Sub<'_>>() == 8);
-const _: () = assert!(size_of::<Clo<'_>>() == 24);
-const _: () = assert!(size_of::<Lazy<'_>>() == 32);
-const _: () = assert!(size_of::<Val<'_>>() == 56);
+/// Layout budgets for 64 bit targets; wasm32's pointers are half as wide.
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(size_of::<EnvObj<'_>>() == 32);
+    assert!(size_of::<Sub<'_>>() == 8);
+    assert!(size_of::<Clo<'_>>() == 24);
+    assert!(size_of::<Lazy<'_>>() == 32);
+    assert!(size_of::<Val<'_>>() == 56);
+};

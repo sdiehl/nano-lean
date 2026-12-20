@@ -55,8 +55,12 @@ impl fmt::Display for NamePtr<'_> {
 /// The tagged pointers below keep data in the top 16 bits, which holds while user space
 /// addresses fit in 48 bits. That is the default on x86_64 and aarch64 for Linux, macOS and
 /// Windows. Construction panics on a wider address, so a 57 bit process fails loudly instead
-/// of truncating.
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+/// of truncating. wasm32 addresses are 32 bits wide, so they fit as well.
+#[cfg(not(any(
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "wasm32"
+)))]
 compile_error!("tagged pointers need a 64 bit target with 48 bit user addresses");
 
 const ADDR: u64 = 0x0000_ffff_ffff_ffff;
