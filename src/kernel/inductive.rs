@@ -285,10 +285,12 @@ impl Checker<'_> {
         (n, ty)
     }
 
-    fn telescope(&mut self, e: &Expr) -> Result<(Vec<Local>, Expr)> {
+    fn telescope(&mut self, e: &Expr, max: usize) -> Result<(Vec<Local>, Expr)> {
         let mut e = self.whnf(e)?;
         let mut locals = Vec::new();
         while let Expr::Pi(ty, body) = e {
+            self.tick()?;
+            demand(locals.len() < max, "telescope exceeds declared arity")?;
             let local = self.fresh_local((*ty).clone());
             e = self.whnf(&body.instantiate(&variable(&local)))?;
             locals.push(local);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2 (2026-12-21)
+
+- Bound inductive telescopes by declared arity.
+
 ## 0.5.1 (2026-12-21)
 
 - Skip structure eta on parameter mismatch.

@@ -62,7 +62,7 @@ impl Family<'_> {
     }
 
     fn recursive_field(&self, tc: &mut Checker<'_>, ty: &Expr) -> Result<Option<RecursiveField>> {
-        let (xs, result) = tc.telescope(ty)?;
+        let (xs, result) = tc.telescope(ty, usize::MAX)?;
         Ok(self.application(&result).map(|(i, args)| (xs, i, args)))
     }
 
@@ -92,7 +92,7 @@ impl Family<'_> {
             } else {
                 tc.consume_params(&t.ty, &self.params)?
             };
-            let (is, result) = tc.telescope(&rest)?;
+            let (is, result) = tc.telescope(&rest, t.num_indices)?;
             demand(is.len() == t.num_indices, "incorrect inductive index count")?;
             let Expr::Sort(level) = result else {
                 return Err(Error::Rejected(
@@ -136,7 +136,7 @@ impl Family<'_> {
                 )?;
                 tc.sort(&c.ty)?;
                 let rest = tc.consume_params(&c.ty, &self.params)?;
-                let (fields, ret) = tc.telescope(&rest)?;
+                let (fields, ret) = tc.telescope(&rest, c.num_fields)?;
                 demand(
                     fields.len() == c.num_fields,
                     "incorrect constructor field count",
