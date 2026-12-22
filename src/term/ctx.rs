@@ -122,7 +122,7 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         self.dag.intern_expr(self.arena, e, meta)
     }
 
-    pub fn var(&mut self, idx: u16) -> ExprPtr<'t> {
+    pub fn var(&mut self, idx: u32) -> ExprPtr<'t> {
         self.expr(mk::var(idx))
     }
 

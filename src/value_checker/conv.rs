@@ -489,7 +489,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 Some(d) => d.ty(),
                 None => return false,
             },
-            Expr::Var { idx, .. } => match doms.len().checked_sub(usize::from(idx) + 1) {
+            Expr::Var { idx, .. } => match doms.len().checked_sub(idx as usize + 1) {
                 Some(i) => doms[i],
                 None => return false,
             },

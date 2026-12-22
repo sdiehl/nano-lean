@@ -1,0 +1,3 @@
+reference: rejected: line 430: expected a type
+fast: rejected: constEqId: expected a sort
+value: rejected: constEqId: expected a sort

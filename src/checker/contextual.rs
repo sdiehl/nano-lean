@@ -5,7 +5,7 @@ use crate::{ensure, reject};
 use std::rc::Rc;
 
 impl<'t, 'a: 't> Tc<'t, 'a> {
-    pub(super) fn support(&mut self, e: ExprPtr<'t>) -> Rc<[u16]> {
+    pub(super) fn support(&mut self, e: ExprPtr<'t>) -> Rc<[u32]> {
         if e.closed() {
             return Rc::from([]);
         }
@@ -37,7 +37,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         }
         slots.sort_unstable();
         slots.dedup();
-        let slots: Rc<[u16]> = slots.into();
+        let slots: Rc<[u32]> = slots.into();
         self.support_cache.insert(e, slots.clone());
         slots
     }
@@ -65,7 +65,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         let slots = self.support(e);
         let mut relevant = Vec::with_capacity(slots.len());
         for &i in slots.iter() {
-            let Some(j) = env.len().checked_sub(usize::from(i) + 1) else {
+            let Some(j) = env.len().checked_sub(i as usize + 1) else {
                 reject!(self, "unexpected bound variable")
             };
             relevant.push(env[j]);
@@ -89,7 +89,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             self.audit.bypass = false;
         }
         let result = match *e {
-            Expr::Var { idx, .. } => self.infer(env[env.len() - 1 - usize::from(idx)], only)?,
+            Expr::Var { idx, .. } => self.infer(env[env.len() - 1 - idx as usize], only)?,
             Expr::App { .. } => {
                 let (head, args) = self.ctx.unfold_apps(e);
                 let mut ft = self.infer_under(head, env, only)?;

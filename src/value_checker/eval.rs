@@ -5,7 +5,7 @@ use super::{R, Vc, stat};
 use crate::checker::env::Decls;
 use crate::resource::stack_exhausted;
 use crate::term::decl::Declar;
-use crate::term::expr::{Expr, WIDE};
+use crate::term::expr::{Expr, NLB_MASK, WIDE};
 use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
 use crate::term::{FxHashMap, FxHashSet};
 use crate::{ensure, reject};
@@ -632,12 +632,12 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     /// Resolve a variable before building the environment for a run of lambdas.
-    fn bound(&mut self, env: Env<'t>, args: &[V<'t>], idx: u16) -> R<V<'t>> {
-        let i = usize::from(idx);
+    fn bound(&mut self, env: Env<'t>, args: &[V<'t>], idx: u32) -> R<V<'t>> {
+        let i = idx as usize;
         if i < args.len() {
             return Ok(args[args.len() - 1 - i]);
         }
-        match env.get((i - args.len()) as u16) {
+        match env.get((i - args.len()) as u32) {
             Some(v) => Ok(v),
             None => reject!(self, "unexpected bound variable"),
         }
@@ -698,7 +698,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                     f = if let Expr::Var { idx, .. } = *body {
                         self.bound(c.env, bound, idx)?
                     } else {
-                        let env = self.beta_env(c.env, bound, usize::from(body.nlb()));
+                        let env = self.beta_env(c.env, bound, body.loose() as usize);
                         self.eval(env, c.sub, body)?
                     };
                 }
@@ -744,6 +744,10 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 
     #[inline(never)]
     fn support_of(&mut self, e: ExprPtr<'t>) -> Option<&'t [u16]> {
+        // Slots are 16 bits, which every index under an exact pointer count fits.
+        if e.nlb() == NLB_MASK {
+            return None;
+        }
         if let Some(&s) = self.t.support.get(&e) {
             return s;
         }
@@ -760,7 +764,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let mut slots = SmallVec::<[u16; 64]>::new();
         let under = |s: Slots<'t>| s.filter_map(|i| i.checked_sub(1));
         match *e {
-            Expr::Var { idx, .. } => slots.push(idx),
+            Expr::Var { idx, .. } => slots.push(idx as u16),
             Expr::App { fun, arg, .. } => {
                 let (f, a) = (self.slots(fun)?, self.slots(arg)?);
                 union(&mut slots, f, a);
@@ -817,8 +821,7 @@ pub(crate) fn agree(mut a: Env<'_>, mut b: Env<'_>, sl: Slots<'_>) -> bool {
     {
         let same = |i| matches!((a.get(i), b.get(i)), (Some(x), Some(y)) if key(x) == key(y));
         return m == 0
-            || (same(m.trailing_zeros() as u16)
-                && (m.is_power_of_two() || same(31 - m.leading_zeros() as u16)));
+            || (same(m.trailing_zeros()) && (m.is_power_of_two() || same(31 - m.leading_zeros())));
     }
     let Some((max, _)) = sl.bounds() else {
         return true;
@@ -919,10 +922,10 @@ fn union(
     }
 }
 
-fn mentions<'t>(e: ExprPtr<'t>, i: u16, seen: &mut FxHashSet<(ExprPtr<'t>, u16)>) -> bool {
+fn mentions<'t>(e: ExprPtr<'t>, i: u32, seen: &mut FxHashSet<(ExprPtr<'t>, u32)>) -> bool {
     let mut todo = vec![(e, i)];
     while let Some((e, i)) = todo.pop() {
-        if i >= e.nlb() || !seen.insert((e, i)) {
+        if e.within(i) || !seen.insert((e, i)) {
             continue;
         }
         match *e {
@@ -947,7 +950,7 @@ fn naive_support(e: ExprPtr<'_>, fuel: &mut u32) -> Option<Vec<u16>> {
     *fuel = fuel.checked_sub(1)?;
     let mut out: Vec<u16> = match *e {
         _ if e.closed() => vec![],
-        Expr::Var { idx, .. } => vec![idx],
+        Expr::Var { idx, .. } => vec![idx as u16],
         Expr::App { fun, arg, .. } => {
             [naive_support(fun, fuel)?, naive_support(arg, fuel)?].concat()
         }

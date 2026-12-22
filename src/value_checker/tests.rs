@@ -606,9 +606,9 @@ fn beta_frames_keep_binder_order_and_captures() {
     for n in [1, 2, 3, 5, SPINE, SPINE + 1] {
         let args = &args[..n];
         let last = args[n - 1];
-        let first = vc.ctx.var((n - 1) as u16);
-        let captured = vc.ctx.var(n as u16);
-        let short = vc.ctx.var(n.min(3) as u16 - 1);
+        let first = vc.ctx.var((n - 1) as u32);
+        let captured = vc.ctx.var(n as u32);
+        let short = vc.ctx.var(n.min(3) as u32 - 1);
         let cases = [
             (prop, vc.eval(Env::EMPTY, id, prop).unwrap()),
             (x, last),
@@ -941,7 +941,7 @@ fn closure_tag_preserves_expression_metadata() {
     let local = Arena::new();
     let mut vc = Vc::new(&store, &local, Limits::default());
     let prop = vc.ctx.sort(vc.ctx.zero());
-    let deep = vc.ctx.var(NLB_MASK - 1);
+    let deep = vc.ctx.var(u32::from(NLB_MASK) - 1);
     let free = vc.ctx.local(1, prop);
     let both = vc.ctx.app(free, deep);
     assert_eq!(both.meta(), u16::MAX);

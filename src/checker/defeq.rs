@@ -454,7 +454,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             }
             let support = self.support(body);
             for (i, used) in mask[..consumed].iter_mut().enumerate() {
-                *used = support.binary_search(&((consumed - 1 - i) as u16)).is_ok();
+                *used = support.binary_search(&((consumed - 1 - i) as u32)).is_ok();
             }
         }
         let mask: Rc<[bool]> = mask.into();

@@ -18,7 +18,7 @@ enum L {
 
 enum P {
     Sort(L),
-    Var(u16),
+    Var(u32),
     Nat,
     Bool,
     Char,

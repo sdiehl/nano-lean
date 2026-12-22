@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 (2026-12-23)
+
+- Reduce binder body sorts in scope.
+- Compare shared recursor terms linearly.
+- Accept 32-bit bound variable indices.
+
 ## 0.5.2 (2026-12-21)
 
 - Bound inductive telescopes by declared arity.

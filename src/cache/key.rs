@@ -259,7 +259,7 @@ impl<'a> Enc<'a> {
     /// Variables are re-emitted rather than memoized, which is cheaper and still canonical.
     fn expr(&mut self, keys: &Keys<'a>, e: ExprPtr<'a>) -> Option<u32> {
         if let Expr::Var { idx, .. } = *e {
-            self.record(tag::VAR, &[u32::from(idx)]);
+            self.record(tag::VAR, &[idx]);
             return Some(self.next());
         }
         if let Some(&i) = self.exprs.get(&e) {

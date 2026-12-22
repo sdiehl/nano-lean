@@ -70,9 +70,9 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 let s2 = self.restoring_depth(|vc| {
                     let x = vc.binder_local(d);
                     let b = vc.inst(c, x)?;
-                    vc.type_of(b)
+                    let s = vc.type_of(b)?;
+                    vc.ensure_sort(s)
                 })?;
-                let s2 = self.ensure_sort(s2)?;
                 let l = self.ctx.imax(s1, s2);
                 self.mk(K::Sort(l), false)
             }
@@ -136,19 +136,23 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         Ok(d)
     }
 
+    /// The body's type mentions the binder's local, so `then` consumes it before the depth that
+    /// reserves the local is given back.
     #[inline(always)]
-    fn infer_binder(
+    fn infer_binder<T>(
         &mut self,
         env: Env<'t>,
         sub: Sub<'t>,
         dom: V<'t>,
         body: ExprPtr<'t>,
         mode: Mode,
-    ) -> R<V<'t>> {
+        then: impl FnOnce(&mut Self, V<'t>) -> R<T>,
+    ) -> R<T> {
         self.restoring_depth(|vc| {
             let x = vc.binder_local(dom);
             let env1 = vc.push(env, x);
-            vc.infer(env1, sub, body, mode)
+            let t = vc.infer(env1, sub, body, mode)?;
+            then(vc, t)
         })
     }
 
@@ -599,7 +603,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 if mode == Mode::Check {
                     let s = self.infer(env, sub, ty, Mode::Check)?;
                     self.ensure_sort(s)?;
-                    self.infer_binder(env, sub, dom, body, Mode::Check)?;
+                    self.infer_binder(env, sub, dom, body, Mode::Check, |_, _| Ok(()))?;
                 }
                 self.mk(
                     K::Pi(dom, Clo::new(env, sub, body, true)),
@@ -608,8 +612,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
             }
             Expr::Pi { ty, body, .. } => {
                 let (s1, dom) = self.infer_domain(env, sub, ty, mode)?;
-                let s = self.infer_binder(env, sub, dom, body, mode)?;
-                let s2 = self.ensure_sort(s)?;
+                let s2 = self.infer_binder(env, sub, dom, body, mode, Self::ensure_sort)?;
                 let l = self.ctx.imax(s1, s2);
                 self.mk(K::Sort(l), false)
             }

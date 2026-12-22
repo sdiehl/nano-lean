@@ -8,7 +8,7 @@ use crate::hash64;
 use crate::term::FxHashMap;
 use crate::term::arena::Arena;
 use crate::term::decl::Declar;
-use crate::term::expr::{Expr, LetData, Meta, NLB_MASK, mk};
+use crate::term::expr::{Expr, LetData, Meta, VAR_LIMIT, mk};
 use crate::term::intern::{Block, Dag, Deps, Layer, Names, Stats, Store};
 use crate::term::level::{IMAX_HASH, Level, MAX_HASH, PARAM_HASH, SUCC_HASH};
 use crate::term::name::{NUM_HASH, Name, STR_HASH};
@@ -37,7 +37,6 @@ fn prefetch<T>(p: *const T) {
         std::arch::x86_64::_mm_prefetch(p.cast::<i8>(), std::arch::x86_64::_MM_HINT_T0);
     }
 }
-const BVAR_LIMIT: u16 = NLB_MASK - 1;
 
 pub(super) struct Importer<'a> {
     pub(super) arena: &'a Arena,
@@ -698,8 +697,8 @@ impl<'a> Importer<'a> {
     }
 
     pub(super) fn do_bvar(&mut self, i: u32, v: u64) -> Result<()> {
-        match u16::try_from(v) {
-            Ok(v) if v < BVAR_LIMIT => self.add_expr(i, mk::var(v)),
+        match u32::try_from(v) {
+            Ok(v) if v < VAR_LIMIT => self.add_expr(i, mk::var(v)),
             _ => Err(unsupported("bound variable index too large")),
         }
     }

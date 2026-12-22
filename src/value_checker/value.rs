@@ -175,9 +175,9 @@ impl<'t> EnvNode<'t> {
 
     /// The node `i` links down, unrolled by two since deep walks dominate the steps.
     #[inline]
-    pub fn nth_node(&'t self, i: u16) -> &'t EnvNode<'t> {
-        debug_assert!(u32::from(i) < self.depth);
-        let (mut n, mut k) = (self, u32::from(i));
+    pub fn nth_node(&'t self, i: u32) -> &'t EnvNode<'t> {
+        debug_assert!(i < self.depth);
+        let (mut n, mut k) = (self, i);
         // SAFETY: `depth` counts the nodes above the base, so `i < depth` stays on nodes.
         unsafe {
             while k >= 2 {
@@ -192,10 +192,8 @@ impl<'t> EnvNode<'t> {
     }
 
     #[inline]
-    pub fn below(&self, i: u16) -> Option<V<'t>> {
-        self.base_vals()
-            .get(usize::from(i) - self.depth as usize)
-            .copied()
+    pub fn below(&self, i: u32) -> Option<V<'t>> {
+        self.base_vals().get((i - self.depth) as usize).copied()
     }
 
     #[inline]
@@ -229,11 +227,11 @@ impl<'t> Env<'t> {
     }
 
     #[inline]
-    pub fn get(self, i: u16) -> Option<V<'t>> {
+    pub fn get(self, i: u32) -> Option<V<'t>> {
         match self.0 {
             None => None,
-            Some(EnvObj::Frame(f)) => f.vals.get(usize::from(i)).copied(),
-            Some(EnvObj::Node(n)) if u32::from(i) < n.depth => Some(n.nth_node(i).head),
+            Some(EnvObj::Frame(f)) => f.vals.get(i as usize).copied(),
+            Some(EnvObj::Node(n)) if i < n.depth => Some(n.nth_node(i).head),
             Some(EnvObj::Node(n)) => n.below(i),
         }
     }
@@ -250,7 +248,7 @@ impl<'t> Env<'t> {
         if d == 0 {
             return (self, n.head);
         }
-        let p = n.nth_node(d - 1);
+        let p = n.nth_node(u32::from(d) - 1);
         // SAFETY: `d` is below the depth, so the link under `p` is a node.
         (p.tail, unsafe { p.next() }.head)
     }

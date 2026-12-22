@@ -1,12 +1,13 @@
 use super::ctx::Ctx;
 use super::decl::{Declar, Inductive};
-use super::expr::Expr;
+use super::expr::{Expr, VAR_LIMIT};
 use super::level::Level;
 use super::ptr::{ExprPtr, LevelPtr, LevelsPtr};
 
-const OP_LIFT: u64 = 1 << 32;
-const OP_INST: u64 = 2 << 32;
-const OP_ABST: u64 = 4 << 32;
+// Offsets stay below `VAR_LIMIT`, so two of them fit under the tag.
+const OP_LIFT: u64 = 1 << 63;
+const OP_INST: u64 = 1 << 62;
+const OP_ABST: u64 = 3 << 62;
 const INST_CACHE_LIMIT: usize = 4096;
 
 impl<'t, 'a: 't> Ctx<'t, 'a> {
@@ -274,7 +275,7 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
     fn map_children(
         &mut self,
         e: ExprPtr<'t>,
-        mut f: impl FnMut(&mut Self, ExprPtr<'t>, u16) -> ExprPtr<'t>,
+        mut f: impl FnMut(&mut Self, ExprPtr<'t>, u32) -> ExprPtr<'t>,
     ) -> ExprPtr<'t> {
         match *e {
             Expr::App { fun, arg, .. } => {
@@ -308,18 +309,18 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         }
     }
 
-    fn lift_rec(&mut self, e: ExprPtr<'t>, cutoff: u16, amount: u16, g: u32) -> ExprPtr<'t> {
-        if amount == 0 || e.nlb() <= cutoff {
+    fn lift_rec(&mut self, e: ExprPtr<'t>, cutoff: u32, amount: u32, g: u32) -> ExprPtr<'t> {
+        if amount == 0 || e.within(cutoff) {
             return e;
         }
-        let key = (e, OP_LIFT | u64::from(amount) << 16 | u64::from(cutoff));
+        let key = (e, OP_LIFT | u64::from(amount) << 31 | u64::from(cutoff));
         if let Some(r) = self.memo_get(key, g) {
             return r;
         }
         let r = match *e {
             Expr::Var { idx, .. } => match idx.checked_add(amount) {
-                Some(i) => self.var(i),
-                None => {
+                Some(i) if i < VAR_LIMIT => self.var(i),
+                _ => {
                     self.overflow = true;
                     e
                 }
@@ -372,8 +373,8 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         self.inst(e, &[s])
     }
 
-    fn inst_rec(&mut self, e: ExprPtr<'t>, subs: &[ExprPtr<'t>], off: u16, g: u32) -> ExprPtr<'t> {
-        if e.nlb() <= off {
+    fn inst_rec(&mut self, e: ExprPtr<'t>, subs: &[ExprPtr<'t>], off: u32, g: u32) -> ExprPtr<'t> {
+        if e.within(off) {
             return e;
         }
         let key = (e, OP_INST | u64::from(off));
@@ -382,11 +383,11 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         }
         let r = match *e {
             Expr::Var { idx, .. } => {
-                let i = usize::from(idx - off);
+                let i = (idx - off) as usize;
                 if i < subs.len() {
                     self.lift_rec(subs[subs.len() - 1 - i], 0, off, g)
                 } else {
-                    self.var(idx - subs.len() as u16)
+                    self.var(idx - subs.len() as u32)
                 }
             }
             _ => self.map_children(e, |c, x, d| c.inst_rec(x, subs, off + d, g)),
@@ -407,7 +408,7 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         &mut self,
         e: ExprPtr<'t>,
         locals: &[ExprPtr<'t>],
-        off: u16,
+        off: u32,
         g: u32,
     ) -> ExprPtr<'t> {
         if !e.has_local() {
@@ -419,7 +420,7 @@ impl<'t, 'a: 't> Ctx<'t, 'a> {
         }
         let r = match *e {
             Expr::Local { .. } => match locals.iter().rposition(|&l| l == e) {
-                Some(i) => self.var(off + (locals.len() - 1 - i) as u16),
+                Some(i) => self.var(off + (locals.len() - 1 - i) as u32),
                 None => e,
             },
             _ => self.map_children(e, |c, x, d| c.abst_rec(x, locals, off + d, g)),
@@ -590,8 +591,8 @@ mod tests {
     fn reference_lift<'t>(
         ctx: &mut Ctx<'t, '_>,
         e: ExprPtr<'t>,
-        cutoff: u16,
-        amount: u16,
+        cutoff: u32,
+        amount: u32,
     ) -> ExprPtr<'t> {
         match *e {
             Expr::Var { idx, .. } if idx >= cutoff => ctx.var(idx + amount),
@@ -604,13 +605,13 @@ mod tests {
         ctx: &mut Ctx<'t, '_>,
         e: ExprPtr<'t>,
         subs: &[ExprPtr<'t>],
-        off: u16,
+        off: u32,
     ) -> ExprPtr<'t> {
         match *e {
             Expr::Var { idx, .. } if idx < off => e,
-            Expr::Var { idx, .. } => match subs.len().checked_sub(1 + usize::from(idx - off)) {
+            Expr::Var { idx, .. } => match subs.len().checked_sub(1 + (idx - off) as usize) {
                 Some(i) => reference_lift(ctx, subs[i], 0, off),
-                None => ctx.var(idx - subs.len() as u16),
+                None => ctx.var(idx - subs.len() as u32),
             },
             _ => ctx.map_children(e, |c, x, d| reference_inst(c, x, subs, off + d)),
         }
@@ -657,13 +658,7 @@ mod tests {
                 assert!(ctx.inst_cache.len() <= INST_CACHE_LIMIT);
             }
             // Lifting this variable must hit checked arithmetic in release builds too.
-            let near_limit = ExprPtr::new(
-                arena.alloc(Expr::Var {
-                    idx: u16::MAX,
-                    hash: 0,
-                }),
-                1,
-            );
+            let near_limit = ctx.var(VAR_LIMIT - 1);
             let mut nested = ctx.var(3);
             for _ in 0..3 {
                 nested = ctx.lam(prop, nested);

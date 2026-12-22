@@ -173,7 +173,7 @@ pub(crate) struct Tc<'t, 'a: 't> {
     #[cfg(test)]
     probe_exhaustions: usize,
     open_infer_cache: [FxHashMap<ContextKey<'t>, ExprPtr<'t>>; 2],
-    support_cache: FxHashMap<ExprPtr<'t>, Rc<[u16]>>,
+    support_cache: FxHashMap<ExprPtr<'t>, Rc<[u32]>>,
     infer_cache: [FxHashMap<ExprPtr<'t>, ExprPtr<'t>>; 2],
     pub(crate) argument_support: FxHashMap<(NamePtr<'t>, usize), Rc<[bool]>>,
     pub(crate) rec_cache: FxHashMap<RecKey<'t>, ExprPtr<'t>>,

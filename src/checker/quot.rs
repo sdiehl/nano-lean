@@ -14,7 +14,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         Ok(self.ctx.konst(n, ls))
     }
 
-    fn v(&mut self, i: u16) -> ExprPtr<'t> {
+    fn v(&mut self, i: u32) -> ExprPtr<'t> {
         self.ctx.var(i)
     }
 
@@ -25,7 +25,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
         body
     }
 
-    fn rel(&mut self, i: u16) -> ExprPtr<'t> {
+    fn rel(&mut self, i: u32) -> ExprPtr<'t> {
         let p = self.ctx.prop();
         let a = self.v(i);
         let b = self.v(i + 1);

@@ -413,7 +413,7 @@ impl<'a> Convert<'a> {
             return Err(Failure::Declined(Decline::Exhausted(Budget::Stack)));
         }
         let out = match *e {
-            Expr::Var { idx, .. } => KernelExpr::Var(KernelName::bound(usize::from(idx), 0)),
+            Expr::Var { idx, .. } => KernelExpr::Var(KernelName::bound(idx as usize, 0)),
             Expr::Sort { level, .. } => KernelExpr::Sort(self.level(level)?),
             Expr::Const { name, levels, .. } => KernelExpr::Const(
                 self.name(name),
