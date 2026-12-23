@@ -65,6 +65,7 @@ pub(crate) fn binary(op: NatRed, x: &BigUint, y: &BigUint) -> Option<NatValue> {
             Some(k) => x >> k,
             None => BigUint::zero(),
         },
+        NatRed::Pow if x.bits() <= 1 && !y.is_zero() => x.clone(),
         NatRed::Pow => {
             let k = y.to_u64().filter(|&k| k <= BIG_EXP)?;
             if x.bits().saturating_mul(k) > MAX_RESULT_BITS {

@@ -200,6 +200,7 @@ impl NatOp {
             Self::Land => a & b,
             Self::Lor => a | b,
             Self::Xor => a ^ b,
+            Self::Pow if a.bits() <= 1 && !b.is_zero() => a,
             Self::Pow => {
                 let exp = b.to_u64().filter(|&e| e <= BIG_EXP)?;
                 if a.bits().saturating_mul(exp) > MAX_RESULT_BITS {

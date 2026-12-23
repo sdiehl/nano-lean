@@ -125,7 +125,7 @@ fn large_naturals_stay_exact_and_oversized_results_decline() {
     );
     for op in ["shiftLeft", "pow"] {
         let term = Expr::constant(format!("Nat.{op}"))
-            .app(Expr::nat(1u32))
+            .app(Expr::nat(2u32))
             .app(Expr::nat(big.clone()));
         assert!(env.normalize(&term).unwrap().aeq(&term), "{op}");
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Compute `Nat.pow` on bases 0, 1.
+
 ## 0.5.3 (2026-12-23)
 
 - Reduce binder body sorts in scope.
