@@ -1,7 +1,7 @@
 //! The checkers reduce `Nat`, `String` and `ByteArray` primitives by name, as Lean's kernel does, so the
 //! declarations behind those names must have the types the reductions assume, and the literal types
-//! must be the inductives a literal stands for. The bodies of the
-//! `Nat` operations are tested before checking starts, the rest are trusted as in Lean.
+//! must be the inductives a literal stands for. The bodies of the `Nat` operations and `ByteArray`
+//! readers are tested before checking starts.
 
 use crate::error::{Result, invalid};
 use crate::term::decl::Declar;

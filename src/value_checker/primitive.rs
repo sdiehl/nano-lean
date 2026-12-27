@@ -1,15 +1,16 @@
 //! Native arithmetic is sound only when the definition behind each name is the function
 //! computed. A structurally recursive primitive must satisfy its defining equations on
 //! variables to keep its tag. The others recurse on fuel or well-foundedness and do not reduce
-//! on variables, so they are only sampled on literals and lose the tag on a wrong answer.
+//! on variables, so they are only sampled on literals and lose the tag on a wrong answer. The
+//! `ByteArray` readers must satisfy their equations on lists, and on every byte.
 
 use super::Vc;
-use super::value::V;
+use super::value::{Head, K, V};
 use crate::checker::Limits;
 use crate::term::arena::Arena;
 use crate::term::intern::Store;
 use crate::term::name::NatRed;
-use crate::term::outcome::R;
+use crate::term::outcome::{R, reject};
 use crate::term::ptr::NamePtr;
 use num_bigint::BigUint;
 
@@ -106,7 +107,89 @@ struct Laws<'v, 't, 'a: 't> {
     vars: [V<'t>; 2],
 }
 
+struct Bytes<'t> {
+    u8: V<'t>,
+    of_nat: V<'t>,
+    pack: V<'t>,
+    array: V<'t>,
+    nil: V<'t>,
+    cons: V<'t>,
+}
+
+impl<'t> Bytes<'t> {
+    fn new(vc: &mut Vc<'t, '_>) -> R<Self> {
+        let n = vc.names;
+        let u8 = vc.konst0(n.uint8)?;
+        Ok(Self {
+            u8,
+            of_nat: vc.konst0(n.uint8_of_nat)?,
+            pack: vc.konst0(n.byte_array_mk)?,
+            array: at_bytes(vc, n.array_mk, u8)?,
+            nil: at_bytes(vc, n.list_nil, u8)?,
+            cons: at_bytes(vc, n.list_cons, u8)?,
+        })
+    }
+}
+
+/// `n.{0} UInt8`
+fn at_bytes<'t>(vc: &mut Vc<'t, '_>, n: Option<NamePtr<'t>>, u8: V<'t>) -> R<V<'t>> {
+    let Some(n) = n else {
+        reject!(vc, "missing builtin constant")
+    };
+    let z = vc.ctx.zero();
+    let l0 = vc.ctx.levels(&[z]);
+    let f = vc.mk(K::Neu(Head::Const(n, l0), &[]), false);
+    vc.apply(f, &[u8])
+}
+
 impl<'t> Laws<'_, 't, '_> {
+    /// `me ⟨⟨list⟩⟩ index`
+    fn read(&mut self, b: &Bytes<'t>, list: V<'t>, index: Option<V<'t>>) -> R<V<'t>> {
+        let data = self.vc.apply(b.array, &[list])?;
+        let bytes = self.vc.apply(b.pack, &[data])?;
+        let f = self.vc.konst0(Some(self.me))?;
+        let args: Vec<_> = [Some(bytes), index].into_iter().flatten().collect();
+        self.vc.apply(f, &args)
+    }
+
+    /// Induction on the list a literal stands for: empty, then one more byte.
+    fn reads_bytes(&mut self, op: NatRed) -> R<bool> {
+        let b = Bytes::new(self.vc)?;
+        let list = at_bytes(self.vc, self.vc.names.list, b.u8)?;
+        let (x, xs) = (self.vc.fresh_local(b.u8), self.vc.fresh_local(list));
+        let more = self.vc.apply(b.cons, &[x, xs])?;
+        let i = (op == NatRed::Get).then_some(self.vars[0]);
+        let next = i.map(|_| self.term(SA)).transpose()?;
+
+        let zero = self.term(T::Zero)?;
+        let empty = self.read(&b, b.nil, i)?;
+        if !self.vc.def_eq(empty, zero)? {
+            return Ok(false);
+        }
+        let l = self.read(&b, more, next)?;
+        let mut r = self.read(&b, xs, i)?;
+        if op == NatRed::Size {
+            let succ = self.vc.konst0(self.vc.names.nat_succ)?;
+            r = self.vc.apply(succ, &[r])?;
+        }
+        if !self.vc.def_eq(l, r)? {
+            return Ok(false);
+        }
+        if op == NatRed::Size {
+            return Ok(true);
+        }
+        for k in 0..=u8::MAX {
+            let k = self.vc.nat(BigUint::from(k));
+            let x = self.vc.apply(b.of_nat, &[k])?;
+            let list = self.vc.apply(b.cons, &[x, xs])?;
+            let l = self.read(&b, list, Some(zero))?;
+            if !self.vc.def_eq(l, k)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// A law that mentions another primitive holds only once that one kept its tag.
     fn head(&self, g: G) -> Option<NamePtr<'t>> {
         let n = &self.vc.names;
@@ -159,7 +242,11 @@ fn holds<'a>(store: &'a Store<'a>, me: NamePtr<'a>, op: NatRed) -> R<bool> {
         ..Limits::default()
     };
     let mut vc = Vc::new(store, &arena, limits);
-    vc.limit = me.decl_idx().map_or(0, |i| i + 1);
+    let bytes = matches!(op, NatRed::Size | NatRed::Get);
+    // A literal's bytes are built with `UInt8.ofNat`, which may be declared after its reader.
+    let of_nat = vc.names.uint8_of_nat.filter(|_| bytes);
+    let last = me.decl_idx().max(of_nat.and_then(|n| n.decl_idx()));
+    vc.limit = last.map_or(0, |i| i + 1);
     let nat = vc.konst0(vc.names.nat)?;
     let vars = [vc.fresh_local(nat), vc.fresh_local(nat)];
     let mut laws = Laws {
@@ -167,6 +254,9 @@ fn holds<'a>(store: &'a Store<'a>, me: NamePtr<'a>, op: NatRed) -> R<bool> {
         me,
         vars,
     };
+    if bytes {
+        return laws.reads_bytes(op);
+    }
     let (eqs, samples) = rules(op);
     for &eq in eqs {
         if !laws.law(eq)? {
@@ -182,7 +272,7 @@ fn holds<'a>(store: &'a Store<'a>, me: NamePtr<'a>, op: NatRed) -> R<bool> {
     Ok(true)
 }
 
-/// Clears the native reduction tag of every declared `Nat` primitive whose definition is not the
+/// Clears the native reduction tag of every declared primitive whose definition is not the
 /// function computed, and returns those. A later primitive's laws rely on the earlier ones.
 pub fn distrust<'a>(store: &'a Store<'a>) -> Vec<NamePtr<'a>> {
     let n = &store.names;
@@ -201,6 +291,8 @@ pub fn distrust<'a>(store: &'a Store<'a>) -> Vec<NamePtr<'a>> {
         (n.nat_xor, NatRed::Xor),
         (n.nat_shl, NatRed::Shl),
         (n.nat_shr, NatRed::Shr),
+        (n.byte_array_size, NatRed::Size),
+        (n.byte_array_get, NatRed::Get),
     ];
     let declared = |&(p, op): &(Option<NamePtr<'a>>, NatRed)| {
         p.filter(|p| p.decl_idx().is_some()).map(|p| (p, op))

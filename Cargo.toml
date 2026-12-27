@@ -1,10 +1,11 @@
 [package]
 name = "nano-lean"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2024"
 default-run = "nl-ref"
 description = "A small dependent type checker built with unbound"
 license = "MIT"
+repository = "https://github.com/sdiehl/nano-lean"
 exclude = ["/fuzz"]
 
 [features]
@@ -71,6 +72,11 @@ required-features = ["native"]
 name = "kernel"
 harness = false
 required-features = ["native"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
 
 [lints.rust]
 deprecated_safe = "forbid"

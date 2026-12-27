@@ -1,6 +1,7 @@
 use clap::Parser;
 use nano_lean::fast::{self, Checks, Config, Scope};
 use nano_lean::import;
+use nano_lean::lake;
 use nano_lean::term::arena::Arena;
 use nano_lean::term::intern::Store;
 use notify::{Event, RecursiveMode, Watcher};
@@ -18,7 +19,6 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(50);
 const DEBOUNCE: Duration = Duration::from_millis(100);
 const GRACE: Duration = Duration::from_secs(3);
-const CACHE: &str = ".lake/nano-lean.accepted";
 const TAIL: usize = 64 << 10;
 
 #[global_allocator]
@@ -27,7 +27,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// Rebuild a Lake project on every `.lean` change and recheck it in place, reloading only the
 /// modules that changed and skipping declarations the cache records as accepted.
 #[derive(Parser)]
-#[command(name = "nl-watch")]
+#[command(name = "nl-watch", version)]
 struct Cli {
     /// Root modules to build and check
     #[arg(required = true)]
@@ -294,7 +294,11 @@ impl Watch {
                 self.env = Some(env);
             }
         }
-        Ok(())
+        let env = self.env.as_ref().expect("opened above");
+        match import::clash(env) {
+            Some(c) => Err(format!("{c}, watch them apart")),
+            None => Ok(()),
+        }
     }
 
     fn check<'b>(
@@ -329,7 +333,11 @@ impl Watch {
         };
         fast::release_import_memory(self.checks.threads);
         self.config.admit(&store).map_err(|e| e.to_string())?;
-        let path = self.config.cache.as_deref().unwrap_or(Path::new(CACHE));
+        let path = self
+            .config
+            .cache
+            .as_deref()
+            .unwrap_or(Path::new(lake::CACHE));
         let cache = self
             .checks
             .open_cache(&store, path)
@@ -381,24 +389,6 @@ fn importers(env: &Env, changed: &BTreeSet<String>) -> Vec<usize> {
     (0..hot.len()).filter(|&m| hot[m]).collect()
 }
 
-/// The search path Lake gives its tools, read once since each `lake` call costs seconds.
-fn lake_path() -> Vec<PathBuf> {
-    let out = Command::new("lake")
-        .args(["env", "printenv"])
-        .output()
-        .unwrap_or_else(|e| die(format!("lake: {e}")));
-    let text = String::from_utf8_lossy(&out.stdout);
-    let var = |k: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-    };
-    let mut dirs: Vec<PathBuf> = var("LEAN_PATH")
-        .map(|p| std::env::split_paths(p).collect())
-        .unwrap_or_default();
-    dirs.extend(var("LEAN_SYSROOT").map(|r| Path::new(r).join("lib").join("lean")));
-    dirs
-}
-
 fn main() {
     let cli = Cli::parse();
     let config = Config::load(None).unwrap_or_else(|e| die(e));
@@ -409,7 +399,7 @@ fn main() {
     let checks = config.checks(threads, false, true);
     // SAFETY: the handler only stores to an atomic.
     unsafe { fast::on_signals(quit) };
-    let search = lake_path();
+    let search = lake::search_path().unwrap_or_else(|e| die(e));
     let mut w = Watch {
         cli,
         config,

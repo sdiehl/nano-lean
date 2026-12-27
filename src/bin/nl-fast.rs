@@ -1,14 +1,16 @@
-use clap::{Parser, value_parser};
+use clap::{Args, Parser, Subcommand, value_parser};
 use nano_lean::export::ExportError;
 use nano_lean::fast::{self, Checks, Config, MAX_THREADS, Scope, TABLE_BITS};
 use nano_lean::import::{self, blean};
+use nano_lean::lake;
 use nano_lean::term::{arena::Arena, decl::Declar, intern::Store};
+use olean_export::Env;
 use std::collections::HashSet;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
-use std::{fs, process};
+use std::{fs, process, thread};
 
 const BIG_EXPORT: u64 = 16 << 30;
 
@@ -17,8 +19,15 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// Check a Lean export (ndjson or blean) with the fast checker.
 #[derive(Parser)]
-#[command(name = "nl-fast")]
+#[command(
+    name = "nl-fast",
+    version,
+    args_conflicts_with_subcommands = true,
+    disable_help_subcommand = true
+)]
 struct Cli {
+    #[command(subcommand)]
+    project: Option<Project>,
     /// Export to check, or `-` for stdin
     #[arg(conflicts_with = "olean")]
     path: Option<String>,
@@ -93,6 +102,31 @@ struct Cli {
     cache_audit: bool,
 }
 
+#[derive(Subcommand)]
+enum Project {
+    /// Build the Lake project in the working directory and check it, skipping declarations an
+    /// earlier run accepted
+    Check(Check),
+}
+
+#[derive(Args)]
+struct Check {
+    /// Modules to check with their imports, those of the default targets if none are given
+    modules: Vec<String>,
+    /// Worker threads, one per core by default
+    #[arg(short = 'j', long, value_parser = value_parser!(u16).range(1..=MAX_THREADS))]
+    threads: Option<u16>,
+    /// Check what is already built
+    #[arg(long)]
+    no_build: bool,
+    /// Check every declaration again and record nothing
+    #[arg(long)]
+    no_cache: bool,
+    /// Print only failures and a summary line
+    #[arg(short, long)]
+    quiet: bool,
+}
+
 struct Options {
     path: Option<String>,
     olean: Option<Vec<String>>,
@@ -103,6 +137,10 @@ struct Options {
     import_only: bool,
     check_imports: bool,
     reorder: bool,
+    /// Keep what the cache records though this run does not reach it
+    keep: bool,
+    /// Another run follows this one
+    again: bool,
     import_threads: Option<usize>,
     config: Config,
     checks: Checks,
@@ -120,8 +158,12 @@ fn names(file: &str) -> HashSet<String> {
         .collect()
 }
 
-fn options() -> Options {
-    let cli = Cli::parse();
+fn die(e: impl std::fmt::Display) -> ! {
+    eprintln!("nl-fast: {e}");
+    process::exit(2)
+}
+
+fn options(cli: Cli) -> Options {
     let mut c = Config::load(cli.config.as_deref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(2)
@@ -136,6 +178,7 @@ fn options() -> Options {
     c.prelude = cli.prelude.or(c.prelude);
     c.axioms = cli.axioms.or(c.axioms);
     c.cache = cli.cache.or(c.cache).filter(|_| !cli.no_cache);
+    let filtered = cli.declaration.is_some() || cli.only.is_some();
     Options {
         path: cli.path.filter(|p| p != "-"),
         olean: cli.olean,
@@ -146,6 +189,8 @@ fn options() -> Options {
         import_only: cli.import_only,
         check_imports: cli.check_imports,
         reorder: !cli.no_reorder && cli.limit.is_none(),
+        keep: filtered || cli.limit.is_some(),
+        again: false,
         import_threads: cli.import_threads.or(c.import_threads).map(usize::from),
         checks: c.checks(
             cli.threads.or(c.threads).unwrap_or(1).into(),
@@ -161,8 +206,12 @@ fn exit_on(e: &ExportError) -> ! {
     process::exit(e.exit_code().into())
 }
 
-fn load<'a>(arena: &'a Arena, path: Option<&Path>, threads: usize) -> Store<'a> {
-    let imported = match path {
+fn load<'a>(
+    arena: &'a Arena,
+    path: Option<&Path>,
+    threads: usize,
+) -> Result<Store<'a>, ExportError> {
+    match path {
         Some(p) => import::import_with(arena, p, threads),
         None => {
             let mut stdin = io::stdin().lock();
@@ -177,8 +226,7 @@ fn load<'a>(arena: &'a Arena, path: Option<&Path>, threads: usize) -> Store<'a> 
                 import::import_reader(arena, io::stdin(), 0)
             }
         }
-    };
-    imported.unwrap_or_else(|e| exit_on(&e))
+    }
 }
 
 /// Set once a signal arrives while checking, so workers stop and the cache is saved.
@@ -192,15 +240,89 @@ extern "C" fn interrupt(_: libc::c_int) {
     }
 }
 
-fn main() {
-    let o = options();
-    if o.config.cache.is_some() {
-        // SAFETY: the handler only touches atomics and calls _exit.
-        unsafe { fast::on_signals(interrupt) };
+/// Checks a Lake project, all modules at once if Lean could load them together and otherwise
+/// each one nothing else imports in turn.
+fn check(a: Check) -> usize {
+    let mut config = Config::load(None).unwrap_or_else(|e| die(e));
+    let cache = config.cache.take().unwrap_or_else(|| lake::CACHE.into());
+    config.cache = (!a.no_cache).then_some(cache);
+    let threads = a.threads.or(config.threads).map_or_else(
+        || thread::available_parallelism().map_or(1, usize::from),
+        usize::from,
+    );
+    if !a.no_build {
+        lake::build(&a.modules).unwrap_or_else(|e| die(e));
     }
+    let named = !a.modules.is_empty();
+    let modules = if named {
+        a.modules
+    } else {
+        lake::default_modules().unwrap_or_else(|e| die(e))
+    };
+    let search = lake::search_path().unwrap_or_else(|e| die(e));
+    let open = |roots: &[&str]| {
+        Env::load(&search, roots).unwrap_or_else(|e| die(format_args!("olean: {e}")))
+    };
+    let mut o = Options {
+        path: None,
+        olean: None,
+        quiet: a.quiet,
+        selected: None,
+        only: None,
+        limit: usize::MAX,
+        import_only: false,
+        check_imports: false,
+        reorder: true,
+        keep: named,
+        again: false,
+        import_threads: None,
+        checks: config.checks(threads, false, a.quiet),
+        config,
+    };
     let t = Instant::now();
-    let arena = Arena::new();
-    let mut store = match &o.olean {
+    let roots: Vec<&str> = modules.iter().map(String::as_str).collect();
+    let env = open(&roots);
+    let Some(clash) = import::clash(&env) else {
+        return run(&o, t, |arena| {
+            let store = import::from_env(arena, &env);
+            drop(env);
+            store
+        });
+    };
+    eprintln!("{clash}, checking each root on its own");
+    let tops: Vec<String> = import::tops(&env)
+        .into_iter()
+        .map(|m| env.modules[m].clone())
+        .collect();
+    drop(env);
+    (o.keep, o.again) = (true, true);
+    let mut worst = 0;
+    for top in &tops {
+        eprintln!("{top}");
+        let env = open(&[top]);
+        let code = run(&o, Instant::now(), |a| import::from_env(a, &env));
+        worst = if worst == 1 || code == 1 {
+            1
+        } else {
+            worst.max(code)
+        };
+    }
+    worst
+}
+
+fn main() {
+    let mut cli = Cli::parse();
+    if let Some(Project::Check(a)) = cli.project.take() {
+        process::exit(check(a) as i32);
+    }
+    let o = options(cli);
+    let code = run(&o, Instant::now(), |arena| open(arena, &o));
+    process::exit(code as i32);
+}
+
+/// Loads what the command line names.
+fn open<'a>(arena: &'a Arena, o: &Options) -> Result<Store<'a>, ExportError> {
+    match &o.olean {
         Some(roots) => {
             let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
             let targets: Option<Vec<&str>> =
@@ -212,12 +334,11 @@ fn main() {
                         .collect()
                 });
             import::olean(
-                &arena,
+                arena,
                 &olean_export::search_path(),
                 &roots,
                 targets.as_deref(),
             )
-            .unwrap_or_else(|e| exit_on(&e))
         }
         None => {
             let path = o.path.as_deref().map(Path::new);
@@ -229,9 +350,23 @@ fn main() {
             let threads = o
                 .import_threads
                 .unwrap_or(if o.checks.threads > 1 && big() { 2 } else { 1 });
-            load(&arena, path, threads)
+            load(arena, path, threads)
         }
-    };
+    }
+}
+
+/// Checks the store `open` loads, started at `t`, and returns the exit code.
+fn run(
+    o: &Options,
+    t: Instant,
+    open: impl for<'a> FnOnce(&'a Arena) -> Result<Store<'a>, ExportError>,
+) -> usize {
+    if o.config.cache.is_some() {
+        // SAFETY: the handler only touches atomics and calls _exit.
+        unsafe { fast::on_signals(interrupt) };
+    }
+    let arena = Arena::new();
+    let mut store = open(&arena).unwrap_or_else(|e| exit_on(&e));
     fast::release_import_memory(o.checks.threads);
     let s = store.stats;
     if !o.quiet {
@@ -295,36 +430,36 @@ fn main() {
         given: own as usize,
         partial: narrowed.then_some(store.declars.len() - own as usize),
     };
-    let code = {
-        let cache = o.config.cache.as_deref().map(|p| {
-            o.checks.open_cache(&store, p).unwrap_or_else(|e| {
-                eprintln!("{}: {e}", p.display());
-                process::exit(2)
-            })
-        });
-        CHECKING.store(true, Relaxed);
-        let code = o.checks.run(
-            &store,
-            &indices,
-            cache.as_ref().and_then(Option::as_ref),
-            &STOP,
-            scope,
-        );
-        if let (Some(p), Some(Some(c))) = (&o.config.cache, &cache) {
-            let keep = filtered || o.limit != usize::MAX || STOP.load(Relaxed);
-            match c.save(p, keep) {
-                Ok(k) if !o.quiet => {
-                    eprintln!("cache {} hits, {k} recorded", c.hits.load(Relaxed));
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("{}: {e}", p.display()),
+    let cache = o.config.cache.as_deref().map(|p| {
+        o.checks.open_cache(&store, p).unwrap_or_else(|e| {
+            eprintln!("{}: {e}", p.display());
+            process::exit(2)
+        })
+    });
+    CHECKING.store(true, Relaxed);
+    let code = o.checks.run(
+        &store,
+        &indices,
+        cache.as_ref().and_then(Option::as_ref),
+        &STOP,
+        scope,
+    );
+    if let (Some(p), Some(Some(c))) = (&o.config.cache, &cache) {
+        let keep = o.keep || STOP.load(Relaxed);
+        match c.save(p, keep) {
+            Ok(k) if !o.quiet => {
+                eprintln!("cache {} hits, {k} recorded", c.hits.load(Relaxed));
             }
+            Ok(_) => {}
+            Err(e) => eprintln!("{}: {e}", p.display()),
         }
-        if STOP.load(Relaxed) {
-            process::exit(130);
-        }
-        code
-    };
-    // Exiting here skips freeing the store, which is pure teardown cost.
-    process::exit(code as i32);
+    }
+    if STOP.load(Relaxed) {
+        process::exit(130);
+    }
+    if !o.again {
+        // Exiting here skips freeing the store, which is pure teardown cost.
+        process::exit(code as i32);
+    }
+    code
 }

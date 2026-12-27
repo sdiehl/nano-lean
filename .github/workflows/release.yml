@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to attach binaries to, or empty to only build them
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag against the version, action and changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qxF "version = \"$version\"" Cargo.toml || { echo "Cargo.toml is not $version"; exit 1; }
+          grep -qF "default: \"$version\"" action.yml || { echo "action.yml does not default to $version"; exit 1; }
+          awk -v v="$version" '/^## /{f = ($2 == v); next} f' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - run: cargo test --locked --all-targets
+      - name: Create the release unless it exists
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  binaries:
+    name: Binaries ${{ matrix.target }}
+    needs: release
+    if: ${{ !cancelled() && needs.release.result != 'failure' }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked --bins --target "$TARGET"
+      - name: Smoke test
+        if: ${{ !startsWith(matrix.target, 'x86_64-apple') }}
+        run: |
+          "target/$TARGET/release/nl-fast" --version
+          "target/$TARGET/release/nl-fast" -q -j 2 tests/fixtures/let/nat-let-fold.ndjson
+      - name: Package
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          dir="nano-lean-v$version-$TARGET"
+          mkdir "$dir"
+          for bin in nl-fast nl-watch nl-ref nl-mutate; do cp "target/$TARGET/release/$bin" "$dir"; done
+          cp README.md LICENSE CHANGELOG.md "$dir"
+          tar czf "$dir.tar.gz" "$dir"
+          shasum -a 256 "$dir.tar.gz" > "$dir.tar.gz.sha256"
+          echo "ASSET=$dir.tar.gz" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}
+          path: ${{ env.ASSET }}*
+      - name: Attach to the release
+        if: env.TAG != ''
+        run: gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

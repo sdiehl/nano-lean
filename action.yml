@@ -1,0 +1,68 @@
+name: nano-lean
+description: Recheck a Lake project with nano-lean, an independent Lean type checker
+
+inputs:
+  modules:
+    description: Modules to check, separated by spaces, or those of the default targets if empty
+    default: ""
+  directory:
+    description: Directory of the Lake project
+    default: "."
+  cache:
+    description: Whether to skip declarations an earlier run accepted
+    default: "true"
+  version:
+    description: nano-lean release to use
+    default: "0.6.0"
+
+runs:
+  using: composite
+  steps:
+    - name: Install nano-lean
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) target=x86_64-unknown-linux-musl ;;
+          Linux-ARM64) target=aarch64-unknown-linux-musl ;;
+          macOS-X64) target=x86_64-apple-darwin ;;
+          macOS-ARM64) target=aarch64-apple-darwin ;;
+          *) echo "::error::no nano-lean binary for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+        esac
+        name="nano-lean-v$VERSION-$target"
+        url="https://github.com/sdiehl/nano-lean/releases/download/v$VERSION/$name.tar.gz"
+        dir="$RUNNER_TEMP/nano-lean"
+        mkdir -p "$dir"
+        cd "$dir"
+        curl -fsSL --retry 3 -O "$url" -O "$url.sha256"
+        shasum -a 256 -c "$name.tar.gz.sha256"
+        tar xzf "$name.tar.gz"
+        echo "$dir/$name" >> "$GITHUB_PATH"
+
+    - name: Restore accepted declarations
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.directory }}/.lake/nano-lean.accepted
+        key: nano-lean-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.directory }}-${{ github.sha }}
+        restore-keys: nano-lean-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.directory }}-
+
+    - name: Check
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        MODULES: ${{ inputs.modules }}
+        CACHE: ${{ inputs.cache }}
+      run: |
+        read -ra args <<< "$MODULES"
+        if [ "$CACHE" != true ]; then args+=(--no-cache); fi
+        nl-fast check -q ${args[@]+"${args[@]}"}
+
+    # The file is trusted, so pull requests read it and never write it.
+    - name: Save accepted declarations
+      if: ${{ !cancelled() && inputs.cache == 'true' && !startsWith(github.event_name, 'pull_request') }}
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.directory }}/.lake/nano-lean.accepted
+        key: nano-lean-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.directory }}-${{ github.sha }}

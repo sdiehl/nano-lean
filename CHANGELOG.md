@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-28)
 
+- Add `nl-fast check` for Lake projects.
+- Add a GitHub Action.
+- Attach prebuilt binaries to releases.
+- Test `ByteArray` reader bodies before reducing.
 - Compute `Nat.pow` on bases 0, 1.
+- Reject modules Lean cannot load together.
 
 ## 0.5.3 (2026-12-23)
 

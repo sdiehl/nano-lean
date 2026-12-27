@@ -6,17 +6,16 @@ mod primitives;
 mod scan;
 
 use crate::error::{Result, invalid};
-#[cfg(feature = "native")]
-use crate::term::FxHashMap;
 use crate::term::arena::Arena;
 use crate::term::decl::Declar;
 use crate::term::intern::Store;
 use importer::Importer;
+use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(feature = "native")]
 use scan::Batch;
+use smallvec::SmallVec;
 use std::fs::File;
 use std::io::{self, Read};
-#[cfg(feature = "native")]
 use std::mem::replace;
 #[cfg(feature = "native")]
 use std::os::unix::fs::FileExt;
@@ -384,7 +383,65 @@ pub fn olean<'a>(
         }
     }
     .map_err(|e| invalid(format!("olean: {e}")))?;
+    if let Some(c) = clash(&env) {
+        return Err(invalid(format!("{c}, check them apart")));
+    }
     export(arena, &env, targets)
+}
+
+/// The modules of `env` that no other imports.
+pub fn tops(env: &olean_export::Env) -> Vec<usize> {
+    let imported: FxHashSet<&str> = env
+        .imports
+        .iter()
+        .flatten()
+        .map(|i| i.module.as_str())
+        .collect();
+    (0..env.modules.len())
+        .filter(|&m| !imported.contains(env.modules[m].as_str()))
+        .collect()
+}
+
+/// Two modules of `env` that declare the same name though nothing imports both. Lean never loads
+/// such a pair together, and `env` holds only one of the two declarations.
+pub fn clash(env: &olean_export::Env) -> Option<String> {
+    let tops = tops(env);
+    if tops.len() < 2 {
+        return None;
+    }
+    let mut declared: FxHashMap<_, SmallVec<[usize; 1]>> = FxHashMap::default();
+    for m in 0..env.modules.len() {
+        for &c in env.module_consts(m) {
+            declared.entry(c).or_default().push(m);
+        }
+    }
+    let mut pairs = FxHashMap::default();
+    for (c, ms) in declared.iter().filter(|(_, ms)| ms.len() > 1) {
+        for (k, &b) in ms.iter().enumerate() {
+            for &a in &ms[..k] {
+                pairs.insert((a, b), *c);
+            }
+        }
+    }
+    let modules = env.modules.iter().enumerate();
+    let index: FxHashMap<&str, usize> = modules.map(|(i, m)| (m.as_str(), i)).collect();
+    for top in tops {
+        if pairs.is_empty() {
+            return None;
+        }
+        let mut seen = vec![false; env.modules.len()];
+        let mut todo = vec![top];
+        while let Some(m) = todo.pop() {
+            if !replace(&mut seen[m], true) {
+                let imports = env.imports[m].iter();
+                todo.extend(imports.filter_map(|i| index.get(i.module.as_str())));
+            }
+        }
+        pairs.retain(|&(a, b), _| !(seen[a] && seen[b]));
+    }
+    let (&(a, b), &c) = pairs.iter().min_by_key(|&(&pair, _)| pair)?;
+    let (a, b) = (&env.modules[a], &env.modules[b]);
+    Some(format!("{a} and {b} both declare {}", env.display(c)))
 }
 
 /// Exports every constant of `env` straight into a store.
@@ -399,8 +456,7 @@ pub fn from_env_without<'a>(
     env: &olean_export::Env,
     modules: &[usize],
 ) -> Result<Store<'a>> {
-    let out: rustc_hash::FxHashSet<_> =
-        modules.iter().flat_map(|&m| env.module_consts(m)).collect();
+    let out: FxHashSet<_> = modules.iter().flat_map(|&m| env.module_consts(m)).collect();
     let sink = blean::Records::new(arena, records(env));
     drive(sink, env, false, |ex| {
         env.roots()

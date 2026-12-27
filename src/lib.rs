@@ -7,6 +7,8 @@ pub mod export;
 pub mod fast;
 pub mod import;
 pub mod kernel;
+#[cfg(feature = "native")]
+pub mod lake;
 pub mod level;
 mod lexer;
 pub mod mutate;

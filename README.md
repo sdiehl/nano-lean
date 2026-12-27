@@ -4,11 +4,11 @@
 
 # nano-lean
 
-A minimalist (but complete) parallel Lean type checker in Rust built on [unbound](https://github.com/sdiehl/unbound), using de Bruijn indices for binders. Designed for checking enormous proofs at the AI frontier like Fermat's Last Theorem, the Riemann Hypothesis, Navier-Stokes, the Classification of Finite Simple Groups, etc. in reasonable time and space complexity on stock hardware.
+A minimalist (but complete) parallel Lean type checker in Rust built on [unbound](https://github.com/sdiehl/unbound), using de Bruijn indices for binders. Designed for checking enormous proofs at the AI frontier.
 
 We built it on NbE (normalization by evaluation), in the Berger and Schwichtenberg tradition which is why it's so fast, because beta reduction is just an environment push and every value remembers its own normal form.
 
-The package providers four binaries:
+The package provides four binaries:
 
 - [`nl-fast`](src/bin/nl-fast.rs): the main fast typechecker
 - [`nl-ref`](src/bin/nl-ref.rs): reference kernel for checking core-syntax files and exports
@@ -17,10 +17,42 @@ The package providers four binaries:
 
 Successfully type-checks all of Mathlib (718k declarations) with 0 errors and 0 timeouts.
 
-```sh
-# Install nl-fast and nl-ref
-cargo install --git https://github.com/sdiehl/nano-lean
+To check a Lake project, run this from its root:
 
+```sh
+nl-fast check
+```
+
+It builds the default targets, reads their `.olean` files directly, and checks them with everything they import on every core. The accepted declarations are recorded in `.lake/nano-lean.accepted`, so the next run only checks what changed. Name modules to check those instead (`nl-fast check MyProject.Main`), and use `--no-build` to check what is already built. Lean 4.26 to 4.38 are supported.
+
+A proof that uses `sorry` still type checks, because `sorry` is an axiom. Use `lake check` (Lean 4.35 on) or `#print axioms` to see which axioms a project rests on.
+
+## Install
+
+Every [release](https://github.com/sdiehl/nano-lean/releases) from 0.6.0 on has binaries for Linux and macOS, on x86-64 and arm64. With cargo:
+
+```sh
+# Prebuilt binaries
+cargo binstall --git https://github.com/sdiehl/nano-lean nano-lean
+
+# From source
+cargo install --git https://github.com/sdiehl/nano-lean
+```
+
+## GitHub Action
+
+Add this after the step that builds the project to recheck it on every push and pull request:
+
+```yaml
+- uses: leanprover/lean-action@v1
+- uses: sdiehl/nano-lean@v0.6.0
+```
+
+The inputs are `modules`, `directory`, `cache` and `version`, all optional. Accepted declarations are cached between runs. Pull requests read that cache but never write it. The build runs the project's own code on the same machine, so this catches kernel and toolchain bugs, not a pull request that sets out to deceive it.
+
+## Usage
+
+```sh
 # Check a Lean export (NDJSON or blean)
 nl-fast FILE.ndjson [-j THREADS] [--import-threads N]
 nl-fast FILE.blean [-j THREADS]
