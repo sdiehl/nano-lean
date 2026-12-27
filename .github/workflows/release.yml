@@ -57,8 +57,6 @@ jobs:
             os: ubuntu-24.04-arm
           - target: aarch64-apple-darwin
             os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
     env:
       TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
       TARGET: ${{ matrix.target }}
@@ -74,7 +72,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: cargo build --release --locked --bins --target "$TARGET"
       - name: Smoke test
-        if: ${{ !startsWith(matrix.target, 'x86_64-apple') }}
         run: |
           "target/$TARGET/release/nl-fast" --version
           "target/$TARGET/release/nl-fast" -q -j 2 tests/fixtures/let/nat-let-fold.ndjson

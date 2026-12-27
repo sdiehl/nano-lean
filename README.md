@@ -29,7 +29,7 @@ A proof that uses `sorry` still type checks, because `sorry` is an axiom. Use `l
 
 ## Install
 
-Every [release](https://github.com/sdiehl/nano-lean/releases) from 0.6.0 on has binaries for Linux and macOS, on x86-64 and arm64. With cargo:
+Every [release](https://github.com/sdiehl/nano-lean/releases) from 0.6.0 on has binaries for Linux on x86-64 and arm64, and for macOS on arm64. With cargo:
 
 ```sh
 # Prebuilt binaries

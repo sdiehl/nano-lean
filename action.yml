@@ -26,7 +26,6 @@ runs:
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64) target=x86_64-unknown-linux-musl ;;
           Linux-ARM64) target=aarch64-unknown-linux-musl ;;
-          macOS-X64) target=x86_64-apple-darwin ;;
           macOS-ARM64) target=aarch64-apple-darwin ;;
           *) echo "::error::no nano-lean binary for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
         esac
