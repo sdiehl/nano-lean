@@ -71,6 +71,10 @@ struct Cli {
     /// Check what a module view imports too, instead of taking it as given
     #[arg(long)]
     check_imports: bool,
+    /// Never unfold a definition that names itself or a later one. It is rejected either way, but
+    /// what uses it then fails at once instead of spending its budget. Ignores any cache
+    #[arg(long, conflicts_with = "cache")]
+    paranoid: bool,
     /// Stop after import
     #[arg(long)]
     import_only: bool,
@@ -136,6 +140,7 @@ struct Options {
     limit: usize,
     import_only: bool,
     check_imports: bool,
+    paranoid: bool,
     reorder: bool,
     /// Keep what the cache records though this run does not reach it
     keep: bool,
@@ -177,7 +182,10 @@ fn options(cli: Cli) -> Options {
     c.cache_audit |= cli.cache_audit;
     c.prelude = cli.prelude.or(c.prelude);
     c.axioms = cli.axioms.or(c.axioms);
-    c.cache = cli.cache.or(c.cache).filter(|_| !cli.no_cache);
+    c.cache = cli
+        .cache
+        .or(c.cache)
+        .filter(|_| !cli.no_cache && !cli.paranoid);
     let filtered = cli.declaration.is_some() || cli.only.is_some();
     Options {
         path: cli.path.filter(|p| p != "-"),
@@ -188,6 +196,7 @@ fn options(cli: Cli) -> Options {
         limit: cli.limit.unwrap_or(usize::MAX),
         import_only: cli.import_only,
         check_imports: cli.check_imports,
+        paranoid: cli.paranoid,
         reorder: !cli.no_reorder && cli.limit.is_none(),
         keep: filtered || cli.limit.is_some(),
         again: false,
@@ -272,6 +281,7 @@ fn check(a: Check) -> usize {
         limit: usize::MAX,
         import_only: false,
         check_imports: false,
+        paranoid: false,
         reorder: true,
         keep: named,
         again: false,
@@ -387,6 +397,9 @@ fn run(
         .iter()
         .map(Declar::name)
         .collect();
+    if o.paranoid {
+        nano_lean::scope::seal(&mut store);
+    }
     if o.reorder {
         nano_lean::reorder::reorder(&mut store);
     }

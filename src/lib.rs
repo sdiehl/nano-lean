@@ -19,6 +19,7 @@ mod profile;
 pub mod reorder;
 mod resource;
 mod schema;
+pub mod scope;
 pub mod syntax;
 pub mod term;
 pub mod value_checker;

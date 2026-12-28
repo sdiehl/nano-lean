@@ -9,6 +9,7 @@
 - Compute `Nat.pow` on bases 0, 1.
 - Reject modules Lean cannot load together.
 - Charge long spines to step budgets.
+- Add `--paranoid` for self-referential definitions.
 
 ## 0.5.3 (2026-12-23)
 
