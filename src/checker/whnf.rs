@@ -12,6 +12,8 @@ use crate::term::ptr::{BigUintPtr, ExprPtr, LevelsPtr, NamePtr, StringPtr};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 
+const FREE_SPINE: usize = 16;
+
 impl<'t, 'a: 't> Tc<'t, 'a> {
     pub(crate) fn whnf_core(&mut self, e: ExprPtr<'t>) -> R<ExprPtr<'t>> {
         self.tick()?;
@@ -49,6 +51,10 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             }
             Expr::App { .. } => {
                 let (f0, args) = self.ctx.unfold_apps(e);
+                // A self-referential constant can grow its spine on every unfolding.
+                for _ in FREE_SPINE..args.len() {
+                    self.tick()?;
+                }
                 let f = self.whnf_core(f0)?;
                 if f.is_lambda() {
                     let mut m = 0;

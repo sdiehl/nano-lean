@@ -8,6 +8,7 @@
 - Test `ByteArray` reader bodies before reducing.
 - Compute `Nat.pow` on bases 0, 1.
 - Reject modules Lean cannot load together.
+- Charge long spines to step budgets.
 
 ## 0.5.3 (2026-12-23)
 
