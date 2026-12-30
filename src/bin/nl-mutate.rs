@@ -1,7 +1,7 @@
 use clap::{Parser, ValueEnum};
 use nano_lean::checker::Limits;
 use nano_lean::mutate::{self, Expect, Operator, Rng};
-use nano_lean::verdict::Verdicts;
+use nano_lean::verdict::{Verdict, Verdicts};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -87,7 +87,8 @@ impl Oracle {
         let policy = matches!(
             op,
             Operator::Unsafe | Operator::InductiveCount | Operator::InductiveFlag
-        ) || quot_blind(lines);
+        ) || quot_blind(lines)
+            || literal_unbuilt(v);
         let accepted = all.iter().any(|(_, v)| v.accepted());
         match self.run(lines) {
             Some(true) => (!policy && all.iter().any(|(_, v)| v.rejected())).then_some(DISAGREES),
@@ -105,6 +106,13 @@ fn quot_blind(lines: &[Value]) -> bool {
         lines.iter().filter(|l| kind(l)).count()
     };
     kinds(&["type"]) == 1 && kinds(&["ctor", "lift", "ind"]) != 3
+}
+
+/// Lean types a literal by name alone, while nl also needs the constants that build it declared.
+fn literal_unbuilt(v: &Verdicts) -> bool {
+    [&v.fast, &v.value]
+        .iter()
+        .all(|v| matches!(v, Verdict::Rejected(s) if s.ends_with("literal before its builtins")))
 }
 
 const DISAGREES: &str = "the oracle disagrees";
