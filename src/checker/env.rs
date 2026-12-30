@@ -57,6 +57,20 @@ pub(crate) trait Decls<'t> {
             })
     }
 
+    /// Whether the constants that build a literal are declared, so that none of them can be
+    /// defined from the literal it justifies.
+    fn literal_built(&self, string: bool, empty: bool) -> bool {
+        let n = self.names();
+        let has = |c: Option<NamePtr<'t>>| c.is_some_and(|c| self.declar(c).is_some());
+        let bytes = if string {
+            self.string_over_bytes()
+        } else {
+            has(n.byte_array_mk)
+        };
+        (!(string && bytes) || has(n.string_of_list))
+            && (empty || ((!string || has(n.char_of_nat)) && (!bytes || has(n.uint8_of_nat))))
+    }
+
     #[inline]
     fn projectable(&self, n: NamePtr<'t>) -> Option<(Inductive<'t>, Constructor<'t>)> {
         self.single_ctor(n)

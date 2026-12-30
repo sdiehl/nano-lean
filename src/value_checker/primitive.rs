@@ -1,12 +1,12 @@
 //! Native arithmetic is sound only when the definition behind each name is the function
 //! computed. A structurally recursive primitive must satisfy its defining equations on
 //! variables to keep its tag. The others recurse on fuel or well-foundedness and do not reduce
-//! on variables, so they are only sampled on literals and lose the tag on a wrong answer. The
+//! on variables, so they are only sampled on literals and must compute every answer. The
 //! `ByteArray` readers must satisfy their equations on lists, and on every byte.
 
 use super::Vc;
 use super::value::{Head, K, V};
-use crate::checker::Limits;
+use crate::checker::{Limits, env::Decls};
 use crate::term::arena::Arena;
 use crate::term::intern::Store;
 use crate::term::name::NatRed;
@@ -226,12 +226,12 @@ impl<'t> Laws<'_, 't, '_> {
         self.vc.def_eq(l, r)
     }
 
-    fn wrong(&mut self, (x, y, expect): Sample) -> R<bool> {
+    fn computes(&mut self, (x, y, expect): Sample) -> R<bool> {
         let f = self.vc.konst0(Some(self.me))?;
         let args = [x, y].map(|k| self.vc.nat(BigUint::from(k)));
         let got = self.vc.apply(f, &args)?;
         let got = self.vc.nat_val(got)?;
-        Ok(got.is_some_and(|g| *g != BigUint::from(expect)))
+        Ok(got.is_some_and(|g| *g == BigUint::from(expect)))
     }
 }
 
@@ -264,12 +264,38 @@ fn holds<'a>(store: &'a Store<'a>, me: NamePtr<'a>, op: NatRed) -> R<bool> {
         }
     }
     for &s in samples {
-        // A sample that runs out of budget or sticks refutes nothing.
-        if laws.wrong(s).unwrap_or(false) {
+        if !laws.computes(s)? {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// One character of every UTF-8 length.
+const UTF8: &str = "a\u{e9}\u{20ac}\u{1f600}";
+
+/// A literal of a `String` over bytes claims that its bytes are valid UTF-8, which only
+/// `String.ofList` shows, so that must encode characters as the literal does.
+pub fn encodes_strings<'a>(store: &'a Store<'a>) -> bool {
+    let arena = Arena::new();
+    let limits = Limits {
+        steps: STEPS,
+        ..Limits::default()
+    };
+    let mut vc = Vc::new(store, &arena, limits);
+    vc.limit = store.declars.len() as u32;
+    let n = vc.names;
+    let declared = n.string_of_list.is_some_and(|f| f.decl_idx().is_some());
+    let Some(string) = n.string.filter(|_| declared && vc.string_over_bytes()) else {
+        return true;
+    };
+    let mut same = |s| {
+        let made = vc.str_to_ctor(s)?;
+        let made = vc.proj(string, 0, made);
+        let bytes = vc.utf8_lit(s);
+        vc.def_eq(made, bytes)
+    };
+    ["", UTF8].into_iter().all(|s| same(s).unwrap_or(false))
 }
 
 /// Clears the native reduction tag of every declared primitive whose definition is not the

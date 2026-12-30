@@ -1,5 +1,5 @@
 use super::prelude::*;
-use crate::term::names::{BYTE_ARRAY, NAT, STRING};
+use crate::term::names::NAT;
 
 impl Checker<'_> {
     pub(super) fn sort(&mut self, e: &Expr) -> Result<Level> {
@@ -69,8 +69,8 @@ impl Checker<'_> {
         self.tick()?;
         match e {
             Expr::Nat(_) => self.literal_type(NAT),
-            Expr::Str(_) => self.literal_type(STRING),
-            Expr::Bytes(_) => self.literal_type(BYTE_ARRAY),
+            Expr::Str(s) => self.text_type(true, s.is_empty()),
+            Expr::Bytes(b) => self.text_type(false, b.0.is_empty()),
             Expr::Var(n) => {
                 let n = if let Some((depth, 0)) = n.coordinates() {
                     depth

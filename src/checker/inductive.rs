@@ -1,5 +1,6 @@
 use super::Tc;
 use super::bytes;
+use super::env::Decls;
 use super::native_inductive::FLAG_REJECT;
 use crate::kernel;
 use crate::kernel::export_validation::{
@@ -185,6 +186,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
                         n.string_of_list,
                         n.char,
                         n.char_of_nat,
+                        n.uint8_of_nat.filter(|_| self.string_over_bytes()),
                         n.list_nil,
                         n.list_cons,
                     ])),

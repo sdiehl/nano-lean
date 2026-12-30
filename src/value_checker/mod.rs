@@ -40,7 +40,7 @@ use tables::{POOL, Tables};
 use value::{Head, K, Memo, Sub, V, Val};
 
 pub(crate) use decl::{RecCheck, RecChecker};
-pub use primitive::distrust;
+pub use primitive::{distrust, encodes_strings};
 pub use session::{BRIDGED, Session};
 #[cfg(feature = "vstats")]
 pub use stats::{RESETS, TOTAL, report};

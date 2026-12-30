@@ -646,8 +646,24 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
                 self.type_of(p)?
             }
             Expr::NatLit { .. } => self.literal_type(self.names.nat)?,
-            Expr::StrLit { .. } => self.literal_type(self.names.string)?,
-            Expr::BytesLit { .. } => self.literal_type(self.names.byte_array)?,
+            Expr::StrLit { s, .. } => {
+                let s = s.as_ref().s;
+                ensure!(
+                    self,
+                    self.literal_built(true, s.is_empty()),
+                    "string literal before its builtins"
+                );
+                self.literal_type(self.names.string)?
+            }
+            Expr::BytesLit { s, .. } => {
+                let s = s.as_ref().s;
+                ensure!(
+                    self,
+                    self.literal_built(false, s.is_empty()),
+                    "byte array literal before its builtins"
+                );
+                self.literal_type(self.names.byte_array)?
+            }
         };
         let s = Scoped {
             ty: t,

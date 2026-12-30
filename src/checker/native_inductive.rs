@@ -225,6 +225,9 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             } else {
                 return ty;
             };
+            if !self.is_gadget(c, args) {
+                return ty;
+            }
             let mut e = ty;
             for _ in 0..keep {
                 let Expr::App { fun, .. } = *e else {
@@ -237,6 +240,20 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             };
             ty = arg;
         }
+    }
+
+    /// An export can define a gadget's name as anything, so only `fun α .. => α` is one.
+    fn is_gadget(&self, c: NamePtr<'t>, args: usize) -> bool {
+        let Some(Declar::Def(_, mut body, _)) = self.declar(c) else {
+            return false;
+        };
+        for _ in 0..args {
+            let Expr::Lam { body: b, .. } = *body else {
+                return false;
+            };
+            body = b;
+        }
+        matches!(*body, Expr::Var { idx, .. } if idx as usize + 1 == args)
     }
 
     fn open_params(

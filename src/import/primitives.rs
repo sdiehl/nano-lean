@@ -89,39 +89,63 @@ impl<'a> Cx<'a> {
 
 type Ctors<'a> = (NamePtr<'a>, &'a [NamePtr<'a>]);
 
-fn constructors<'a>(store: &Store<'a>, name: Option<NamePtr<'a>>) -> Option<Ctors<'a>> {
+fn constructors<'a>(
+    store: &Store<'a>,
+    name: Option<NamePtr<'a>>,
+    params: u16,
+) -> Option<Ctors<'a>> {
     let name = name?;
     let ctors: &[_] = match &store.declars[name.decl_idx()? as usize] {
-        Declar::Ind(ind) if ind.num_params == 0 && ind.num_indices == 0 => ind.ctors,
+        Declar::Ind(ind) if ind.num_params == params && ind.num_indices == 0 => ind.ctors,
         _ => &[],
     };
     Some((name, ctors))
 }
 
-fn has_fields(store: &Store<'_>, ctor: NamePtr<'_>) -> bool {
-    let decl = ctor.decl_idx().map(|i| &store.declars[i as usize]);
-    matches!(decl, Some(Declar::Ctor(c)) if c.num_fields > 0)
+fn is_axiom(store: &Store<'_>, name: NamePtr<'_>) -> bool {
+    let decl = name.decl_idx().map(|i| &store.declars[i as usize]);
+    matches!(decl, Some(Declar::Axiom(_)))
 }
 
-/// A literal is typed by name alone, so `Nat`, `Bool` and `String` must be the inductives whose
-/// constructors the literal reductions produce.
+/// `List Char -> String`, or `ByteArray` and then a proof that `String.ofList` must supply.
+fn makes_string(store: &Store<'_>, ctor: NamePtr<'_>) -> bool {
+    let Some(Declar::Ctor(c)) = ctor.decl_idx().map(|i| &store.declars[i as usize]) else {
+        return false;
+    };
+    let cx = Cx {
+        names: &store.names,
+        zero: store.zero,
+        u: None,
+    };
+    let over_bytes = matches!(*c.info.ty, Expr::Pi { ty, .. } if cx.fits(ty, &P::Bytes));
+    over_bytes || cx.fits(c.info.ty, &arrow(list(L::Zero, P::Char), P::Str))
+}
+
+/// A literal is typed by name alone, so its type must be the inductive whose constructors the
+/// literal reductions produce. An axiom in place of a container is the export's own assumption.
 fn inductives(store: &Store<'_>) -> Result<()> {
     let n = &store.names;
     let reserved = |name: NamePtr<'_>| invalid(format!("reserved primitive name {name}"));
-    let enumerated = [
-        (n.nat, [n.nat_zero, n.nat_succ]),
-        (n.bool, [n.bool_false, n.bool_true]),
+    let enumerated: [(_, _, _, &[_]); 5] = [
+        (n.nat, 0, false, &[n.nat_zero, n.nat_succ]),
+        (n.bool, 0, false, &[n.bool_false, n.bool_true]),
+        (n.list, 1, true, &[n.list_nil, n.list_cons]),
+        (n.array, 1, true, &[n.array_mk]),
+        (n.byte_array, 0, true, &[n.byte_array_mk]),
     ];
-    for (name, expected) in enumerated {
-        let Some((name, ctors)) = constructors(store, name) else {
+    for (name, params, assumable, expected) in enumerated {
+        let Some((name, ctors)) = constructors(store, name, params) else {
             continue;
         };
-        if !ctors.iter().copied().map(Some).eq(expected) {
+        if assumable && is_axiom(store, name) {
+            continue;
+        }
+        if !ctors.iter().copied().map(Some).eq(expected.iter().copied()) {
             return Err(reserved(name));
         }
     }
-    match constructors(store, n.string) {
-        Some((_, [ctor])) if has_fields(store, *ctor) => Ok(()),
+    match constructors(store, n.string, 0) {
+        Some((_, [ctor])) if makes_string(store, *ctor) => Ok(()),
         Some((name, _)) => Err(reserved(name)),
         None => Ok(()),
     }

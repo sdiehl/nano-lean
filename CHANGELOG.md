@@ -10,6 +10,9 @@
 - Reject modules Lean cannot load together.
 - Charge long spines to step budgets.
 - Add `--paranoid` for self-referential definitions.
+- Verify parameter gadgets before stripping them.
+- Unfold `Nat` primitives with stuck samples.
+- Require builtins before string, byte literals.
 
 ## 0.5.3 (2026-12-23)
 

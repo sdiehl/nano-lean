@@ -115,6 +115,11 @@ impl Config {
         for name in value_checker::distrust(store) {
             eprintln!("{name} is not the native function, unfolding it instead");
         }
+        if !value_checker::encodes_strings(store) {
+            return Err(ExportError::Invalid(
+                "String.ofList does not encode UTF-8".into(),
+            ));
+        }
         if let Some(p) = &self.prelude {
             let arena = Arena::new();
             import::check_prelude(store, &import::import(&arena, p)?)?;

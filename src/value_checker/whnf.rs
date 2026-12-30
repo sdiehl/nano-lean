@@ -516,7 +516,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         }
     }
 
-    fn utf8_lit(&mut self, x: &str) -> V<'t> {
+    pub(super) fn utf8_lit(&mut self, x: &str) -> V<'t> {
         let hex = self.ctx.arena.alloc_str(&bytes::of_utf8(x));
         self.mk(K::Lit(Lit::Bytes(hex)), false)
     }

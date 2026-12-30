@@ -215,6 +215,23 @@ fn prelude_rejects_a_forged_primitive() {
     assert!(run(&reference).status.success());
 }
 
+/// Each export proves `False`, or inhabits a literal's type from the literal itself.
+#[test]
+fn forged_builtins_are_rejected() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/forged");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        for core in [None, Some("--term-core")] {
+            let output = Command::new(env!("CARGO_BIN_EXE_nl-fast"))
+                .args(core)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{path:?} {output:?}");
+        }
+    }
+}
+
 #[test]
 fn config_permits_axioms_and_flags_override_it() {
     let export = concat!(

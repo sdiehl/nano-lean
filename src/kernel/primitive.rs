@@ -2,9 +2,9 @@ use super::inductive::{Constructor, InductiveType, spine};
 use super::prelude::*;
 use super::{Expr, Level};
 use crate::term::names::{
-    ARRAY_MK, BOOL, BOOL_FALSE, BOOL_TRUE, BYTE_ARRAY, CHAR, CHAR_OF_NAT, LIST, LIST_CONS,
-    LIST_NIL, NAT, NAT_ADD, NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR, NAT_MOD,
-    NAT_MUL, NAT_POW, NAT_SHL, NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, STRING,
+    ARRAY_MK, BOOL, BOOL_FALSE, BOOL_TRUE, BYTE_ARRAY, BYTE_ARRAY_MK, CHAR, CHAR_OF_NAT, LIST,
+    LIST_CONS, LIST_NIL, NAT, NAT_ADD, NAT_BEQ, NAT_BLE, NAT_DIV, NAT_GCD, NAT_LAND, NAT_LOR,
+    NAT_MOD, NAT_MUL, NAT_POW, NAT_SHL, NAT_SHR, NAT_SUB, NAT_SUCC, NAT_XOR, NAT_ZERO, STRING,
     STRING_OF_LIST, UINT8, UINT8_OF_NAT,
 };
 use num_bigint::BigUint;
@@ -279,6 +279,25 @@ impl Checker<'_> {
             c.num_params == 0
                 && matches!(&c.ty, Expr::Pi(d, _) if matches!(&**d, Expr::Const(n, _) if *n == bytes))
         })
+    }
+
+    /// The type of a string or byte array literal, once the constants that build it are declared.
+    pub(super) fn text_type(&mut self, string: bool, empty: bool) -> Result<Expr> {
+        let ty = self.literal_type(if string { STRING } else { BYTE_ARRAY })?;
+        let bytes = if string {
+            self.string_over_bytes()
+        } else {
+            self.decl(&self.builtin_name(BYTE_ARRAY_MK)).is_ok()
+        };
+        let needed = [
+            (string && bytes, STRING_OF_LIST),
+            (string && !empty, CHAR_OF_NAT),
+            (bytes && !empty, UINT8_OF_NAT),
+        ];
+        for (_, name) in needed.into_iter().filter(|n| n.0) {
+            self.decl(&self.builtin_name(name))?;
+        }
+        Ok(ty)
     }
 
     /// `String.ofList [Char.ofNat c, ...]`, unless `String` wraps bytes and Lean never expands it.

@@ -348,6 +348,16 @@ fn imported_unicode_is_preserved_through_escaped_json_and_equality() {
             "numIndices":0,"numMinors":1,"numMotives":1,"numParams":0,
             "rules":[{"ctor":mk,"nfields":1,"rhs":rhs}],"type":rec_ty}],
     }}));
+    // A nonempty literal needs `Char.ofNat`.
+    let (char, of_nat) = (name + 5, name + 6);
+    entries.push(json!({"in":char,"str":{"pre":0,"str":"Char"}}));
+    entries.push(json!({"in":of_nat,"str":{"pre":char,"str":"ofNat"}}));
+    let mut e = |entry: Value| add(&mut entries, &mut expression, entry);
+    let char_const = e(json!({"const":{"name":char,"us":[]}}));
+    let of_nat_ty = e(pi(nat, char_const));
+    for (name, ty) in [(char, sort), (of_nat, of_nat_ty)] {
+        entries.push(json!({"axiom":{"name":name,"levelParams":[],"type":ty,"isUnsafe":false}}));
+    }
     let left = add(&mut entries, &mut expression, json!({"strVal":"Aé水🦀\0"}));
     let right = add(&mut entries, &mut expression, json!({"strVal":"Aé水🦀\0"}));
     let mut ty = add(
@@ -384,7 +394,7 @@ fn imported_unicode_is_preserved_through_escaped_json_and_equality() {
         .join("\n");
     let raw = serde_json::to_string("Aé水🦀\0").unwrap();
     let escaped = input.replacen(&raw, r#""\u0041\u00e9\u6c34\ud83e\udd80\u0000""#, 1);
-    assert_eq!(check(&escaped).unwrap().declarations, 39);
+    assert_eq!(check(&escaped).unwrap().declarations, 41);
     let corrupted = escaped.replacen(&raw, &serde_json::to_string("Ae水🦀\0").unwrap(), 1);
     assert!(matches!(check(&corrupted), Err(ExportError::Invalid(_))));
 }
