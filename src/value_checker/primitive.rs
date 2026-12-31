@@ -1,10 +1,11 @@
 //! Native arithmetic is sound only when the definition behind each name is the function
 //! computed. A structurally recursive primitive must satisfy its defining equations on
 //! variables to keep its tag. The others recurse on fuel or well-foundedness and do not reduce
-//! on variables, so they are only sampled on literals and must compute every answer. The
-//! `ByteArray` readers must satisfy their equations on lists, and on every byte.
+//! on variables, so they must be definitions Lean ships. The `ByteArray` readers must satisfy
+//! their equations on lists, and on every byte.
 
 use super::Vc;
+use super::pin;
 use super::value::{Head, K, V};
 use crate::checker::{Limits, env::Decls};
 use crate::term::arena::Arena;
@@ -37,7 +38,6 @@ enum T {
 }
 
 type Law = (T, T);
-type Sample = (u64, u64, u64);
 
 const fn me(x: &'static [T]) -> T {
     T::Ap(G::Me, x)
@@ -81,24 +81,18 @@ const SHL: &[Law] = &[
 ];
 const SHR: &[Law] = &[BASE, (me(&[T::A, SB]), T::Ap(G::Div, &[AB, T::Two]))];
 
-fn rules(op: NatRed) -> (&'static [Law], &'static [Sample]) {
-    match op {
-        NatRed::Add => (ADD, &[]),
-        NatRed::Sub => (SUB, &[]),
-        NatRed::Mul => (MUL, &[]),
-        NatRed::Pow => (POW, &[]),
-        NatRed::Beq => (BEQ, &[]),
-        NatRed::Ble => (BLE, &[]),
-        NatRed::Shl => (SHL, &[]),
-        NatRed::Shr => (SHR, &[]),
-        NatRed::Div => (&[], &[(7, 2, 3), (7, 0, 0), (0, 3, 0)]),
-        NatRed::Mod => (&[], &[(7, 2, 1), (7, 0, 7), (6, 3, 0)]),
-        NatRed::Gcd => (&[], &[(12, 8, 4), (0, 5, 5), (7, 5, 1)]),
-        NatRed::Land => (&[], &[(6, 3, 2), (5, 3, 1)]),
-        NatRed::Lor => (&[], &[(6, 3, 7), (4, 1, 5)]),
-        NatRed::Xor => (&[], &[(6, 3, 5), (5, 5, 0)]),
-        NatRed::Succ | NatRed::Size | NatRed::Get => (&[], &[]),
-    }
+fn equations(op: NatRed) -> Option<&'static [Law]> {
+    Some(match op {
+        NatRed::Add => ADD,
+        NatRed::Sub => SUB,
+        NatRed::Mul => MUL,
+        NatRed::Pow => POW,
+        NatRed::Beq => BEQ,
+        NatRed::Ble => BLE,
+        NatRed::Shl => SHL,
+        NatRed::Shr => SHR,
+        _ => return None,
+    })
 }
 
 struct Laws<'v, 't, 'a: 't> {
@@ -225,24 +219,21 @@ impl<'t> Laws<'_, 't, '_> {
         let (l, r) = (self.term(l)?, self.term(r)?);
         self.vc.def_eq(l, r)
     }
-
-    fn computes(&mut self, (x, y, expect): Sample) -> R<bool> {
-        let f = self.vc.konst0(Some(self.me))?;
-        let args = [x, y].map(|k| self.vc.nat(BigUint::from(k)));
-        let got = self.vc.apply(f, &args)?;
-        let got = self.vc.nat_val(got)?;
-        Ok(got.is_some_and(|g| *g == BigUint::from(expect)))
-    }
 }
 
 fn holds<'a>(store: &'a Store<'a>, me: NamePtr<'a>, op: NatRed) -> R<bool> {
+    let bytes = matches!(op, NatRed::Size | NatRed::Get);
+    let eqs = match equations(op) {
+        Some(eqs) => eqs,
+        None if bytes => &[],
+        None => return Ok(pin::ships(store, Some(me))),
+    };
     let arena = Arena::new();
     let limits = Limits {
         steps: STEPS,
         ..Limits::default()
     };
     let mut vc = Vc::new(store, &arena, limits);
-    let bytes = matches!(op, NatRed::Size | NatRed::Get);
     // A literal's bytes are built with `UInt8.ofNat`, which may be declared after its reader.
     let of_nat = vc.names.uint8_of_nat.filter(|_| bytes);
     let last = me.decl_idx().max(of_nat.and_then(|n| n.decl_idx()));
@@ -257,49 +248,17 @@ fn holds<'a>(store: &'a Store<'a>, me: NamePtr<'a>, op: NatRed) -> R<bool> {
     if bytes {
         return laws.reads_bytes(op);
     }
-    let (eqs, samples) = rules(op);
     for &eq in eqs {
         if !laws.law(eq)? {
-            return Ok(false);
-        }
-    }
-    for &s in samples {
-        if !laws.computes(s)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// One character of every UTF-8 length.
-const UTF8: &str = "a\u{e9}\u{20ac}\u{1f600}";
-
-/// A literal of a `String` over bytes claims that its bytes are valid UTF-8, which only
-/// `String.ofList` shows, so that must encode characters as the literal does.
-pub fn encodes_strings<'a>(store: &'a Store<'a>) -> bool {
-    let arena = Arena::new();
-    let limits = Limits {
-        steps: STEPS,
-        ..Limits::default()
-    };
-    let mut vc = Vc::new(store, &arena, limits);
-    vc.limit = store.declars.len() as u32;
-    let n = vc.names;
-    let declared = n.string_of_list.is_some_and(|f| f.decl_idx().is_some());
-    let Some(string) = n.string.filter(|_| declared && vc.string_over_bytes()) else {
-        return true;
-    };
-    let mut same = |s| {
-        let made = vc.str_to_ctor(s)?;
-        let made = vc.proj(string, 0, made);
-        let bytes = vc.utf8_lit(s);
-        vc.def_eq(made, bytes)
-    };
-    ["", UTF8].into_iter().all(|s| same(s).unwrap_or(false))
-}
-
 /// Clears the native reduction tag of every declared primitive whose definition is not the
 /// function computed, and returns those. A later primitive's laws rely on the earlier ones.
+/// A `String` that is not Lean's joins them: its literals are then built by `String.ofList`.
 pub fn distrust<'a>(store: &'a Store<'a>) -> Vec<NamePtr<'a>> {
     let n = &store.names;
     let prims = [
@@ -334,5 +293,11 @@ pub fn distrust<'a>(store: &'a Store<'a>) -> Vec<NamePtr<'a>> {
         }
         !ok
     });
-    prims.into_iter().map(|(p, _)| p).collect()
+    let string = n
+        .string
+        .filter(|_| store.string_over_bytes() && !pin::ships_text(store));
+    if let Some(s) = string {
+        s.expand_text();
+    }
+    prims.into_iter().map(|(p, _)| p).chain(string).collect()
 }

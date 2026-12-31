@@ -110,15 +110,10 @@ impl Config {
     }
 
     /// Rejects `store` unless its primitives match the trusted prelude and it declares only
-    /// permitted axioms. A primitive that is not the function computed natively unfolds instead.
+    /// permitted axioms. A primitive not known to be the function computed natively unfolds instead.
     pub fn admit<'a>(&self, store: &'a Store<'a>) -> Result<(), ExportError> {
         for name in value_checker::distrust(store) {
-            eprintln!("{name} is not the native function, unfolding it instead");
-        }
-        if !value_checker::encodes_strings(store) {
-            return Err(ExportError::Invalid(
-                "String.ofList does not encode UTF-8".into(),
-            ));
+            eprintln!("{name} is not known to match its native form, unfolding it instead");
         }
         if let Some(p) = &self.prelude {
             let arena = Arena::new();

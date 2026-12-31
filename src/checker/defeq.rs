@@ -535,11 +535,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
     }
 
     fn string_expand(&mut self, t: ExprPtr<'t>, s: ExprPtr<'t>) -> R<Option<bool>> {
-        let Some(of_list) = self
-            .names
-            .string_of_list
-            .filter(|_| !self.string_over_bytes())
-        else {
+        let Some(of_list) = self.names.string_of_list.filter(|_| !self.string_is_utf8()) else {
             return Ok(None);
         };
         if let Expr::StrLit { s: x, .. } = *t

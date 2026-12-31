@@ -230,7 +230,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
         let mut c = self.whnf(s)?;
         if let K::Lit(l) = c.k {
             if let Lit::Str(x) = l
-                && self.string_over_bytes()
+                && self.string_is_utf8()
             {
                 return Ok((idx == 0).then(|| self.utf8_lit(x)));
             }
@@ -523,7 +523,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
 
     /// `String.ofByteArray bytes s.2`: Lean eta-expands a string literal over bytes, never unfolding it.
     fn string_eta(&mut self, x: &'t str) -> R<Option<V<'t>>> {
-        let Some(string) = self.names.string.filter(|_| self.string_over_bytes()) else {
+        let Some(string) = self.names.string.filter(|_| self.string_is_utf8()) else {
             return Ok(None);
         };
         let Some((_, k)) = self.single_ctor(string) else {

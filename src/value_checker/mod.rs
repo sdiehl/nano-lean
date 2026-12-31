@@ -6,6 +6,7 @@ mod infer;
 mod intern;
 #[cfg(feature = "memocheck")]
 mod memocheck;
+mod pin;
 mod primitive;
 mod session;
 #[cfg(feature = "vstats")]
@@ -40,7 +41,8 @@ use tables::{POOL, Tables};
 use value::{Head, K, Memo, Sub, V, Val};
 
 pub(crate) use decl::{RecCheck, RecChecker};
-pub use primitive::{distrust, encodes_strings};
+pub use pin::pins;
+pub use primitive::distrust;
 pub use session::{BRIDGED, Session};
 #[cfg(feature = "vstats")]
 pub use stats::{RESETS, TOTAL, report};

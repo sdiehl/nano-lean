@@ -7,6 +7,7 @@ pub const STR_HASH: u64 = 911;
 pub const NUM_HASH: u64 = 103;
 const NO_DECL: u32 = u32::MAX;
 const NO_NAT_RED: u8 = u8::MAX;
+const EXPAND_TEXT: u8 = NO_NAT_RED - 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Name<'a> {
@@ -128,6 +129,15 @@ impl<'a> NameNode<'a> {
 
     pub(crate) fn clear_nat_red(&self) {
         self.nat.store(NO_NAT_RED, Relaxed);
+    }
+
+    /// Marks a `String` whose literals the checkers must build with `String.ofList`.
+    pub(crate) fn expand_text(&self) {
+        self.nat.store(EXPAND_TEXT, Relaxed);
+    }
+
+    pub(crate) fn expands_text(&self) -> bool {
+        self.nat.load(Relaxed) == EXPAND_TEXT
     }
 
     pub fn is_anon(&self) -> bool {

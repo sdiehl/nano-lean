@@ -11,7 +11,8 @@
 - Charge long spines to step budgets.
 - Add `--paranoid` for self-referential definitions.
 - Verify parameter gadgets before stripping them.
-- Unfold `Nat` primitives with stuck samples.
+- Pin well-founded `Nat` primitives by digest.
+- Expand strings unless `String` is Lean's.
 - Require builtins before string, byte literals.
 
 ## 0.5.3 (2026-12-23)

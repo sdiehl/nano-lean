@@ -1,10 +1,20 @@
 use crate::term::decl::{Constructor, Declar, Flags, Hint, Inductive, Recursor};
 use crate::term::expr::Expr;
-use crate::term::intern::Names;
+use crate::term::intern::{Names, Store};
 use crate::term::level::Level;
 use crate::term::names::{QUOT_IND_MAJOR, QUOT_LIFT_MAJOR};
 use crate::term::ptr::{ExprPtr, LevelPtr, LevelsPtr, NamePtr};
 use std::cmp::Ordering;
+
+impl<'a> Decls<'a> for Store<'a> {
+    fn declar(&self, n: NamePtr<'a>) -> Option<Declar<'a>> {
+        n.decl_idx().map(|i| self.declars[i as usize])
+    }
+
+    fn names(&self) -> &Names<'a> {
+        &self.names
+    }
+}
 
 pub(crate) trait Decls<'t> {
     fn declar(&self, n: NamePtr<'t>) -> Option<Declar<'t>>;
@@ -55,6 +65,11 @@ pub(crate) trait Decls<'t> {
                     && matches!(*c.info.ty, Expr::Pi { ty, .. }
                         if matches!(*ty, Expr::Const { name, .. } if Some(name) == names.byte_array))
             })
+    }
+
+    /// Whether a `String` literal is its UTF-8 bytes outright, not whatever `String.ofList` builds.
+    fn string_is_utf8(&self) -> bool {
+        !self.names().string.is_some_and(|s| s.expands_text()) && self.string_over_bytes()
     }
 
     /// Whether the constants that build a literal are declared, so that none of them can be

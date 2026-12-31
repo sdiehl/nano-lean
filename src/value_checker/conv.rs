@@ -712,11 +712,7 @@ impl<'t, 'a: 't> Vc<'t, 'a> {
     }
 
     fn string_expand(&mut self, t: V<'t>, s: V<'t>) -> R<Option<bool>> {
-        let Some(of_list) = self
-            .names
-            .string_of_list
-            .filter(|_| !self.string_over_bytes())
-        else {
+        let Some(of_list) = self.names.string_of_list.filter(|_| !self.string_is_utf8()) else {
             return Ok(None);
         };
         let is_of_list = |v: V<'t>| matches!(v.k, K::Neu(Head::Const(n, _), _) if n == of_list);
