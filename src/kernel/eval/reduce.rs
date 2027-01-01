@@ -5,6 +5,7 @@ use crate::term::names::{BYTE_ARRAY, NAT_ZERO, QUOT_MK, QUOT_MK_ARITY, STRING};
 use std::mem::take;
 
 const VISITED_LIMIT: usize = 256;
+const FREE_SPINE: usize = 16;
 const APPLICATION_LIMIT: usize = 524_288;
 
 fn application_key(head: usize, args: &[Thunk], unfold: bool) -> (usize, Vec<usize>, bool) {
@@ -171,6 +172,10 @@ impl Evaluator<'_, '_> {
                     return Ok(self.value(head, None, pending.into_iter().rev().collect()));
                 }
                 Expr::Const(name, levels) => {
+                    // A self-referential constant can grow its spine on every unfolding.
+                    for _ in FREE_SPINE..pending.len() {
+                        self.tc.tick()?;
+                    }
                     let head_id = self.tc.cache.shared(&current.expr);
                     let key = application_key(head_id, &pending, unfold);
                     if let Some(value) = self.state.applications.get(&key) {

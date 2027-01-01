@@ -1,6 +1,9 @@
 use clap::{Parser, ValueEnum};
 use nano_lean::checker::Limits;
+use nano_lean::import::import_bytes;
 use nano_lean::mutate::{self, Expect, Operator, Rng};
+use nano_lean::term::arena::Arena;
+use nano_lean::value_checker::distrust;
 use nano_lean::verdict::{Verdict, Verdicts};
 use serde_json::Value;
 use std::{
@@ -91,7 +94,8 @@ impl Oracle {
             || literal_unbuilt(v);
         let accepted = all.iter().any(|(_, v)| v.accepted());
         match self.run(lines) {
-            Some(true) => (!policy && all.iter().any(|(_, v)| v.rejected())).then_some(DISAGREES),
+            Some(true) => (!policy && all.iter().any(|(_, v)| v.rejected()) && !forged(lines))
+                .then_some(DISAGREES),
             Some(false) => accepted.then_some(DISAGREES),
             None => accepted.then_some(NO_VERDICT),
         }
@@ -113,6 +117,12 @@ fn literal_unbuilt(v: &Verdicts) -> bool {
     [&v.fast, &v.value]
         .iter()
         .all(|v| matches!(v, Verdict::Rejected(s) if s.ends_with("literal before its builtins")))
+}
+
+/// Lean reduces a builtin natively by name alone, while nl unfolds one Lean does not ship.
+fn forged(lines: &[Value]) -> bool {
+    let arena = Arena::new();
+    import_bytes(&arena, mutate::render(lines).as_bytes()).is_ok_and(|s| !distrust(&s).is_empty())
 }
 
 const DISAGREES: &str = "the oracle disagrees";
@@ -150,6 +160,10 @@ fn oracle_for(
     let accepted = baseline.all().iter().any(|(_, v)| v.accepted());
     match o.run(lines) {
         Some(true) if accepted => Ok(Some(o)),
+        Some(false) if accepted && forged(lines) => {
+            println!("the baseline forges a builtin, so the oracle is not consulted");
+            Ok(None)
+        }
         Some(false) if accepted => Err("the oracle rejects a baseline nl accepts"),
         Some(_) => {
             println!("nl does not accept the baseline, so the oracle is not consulted");

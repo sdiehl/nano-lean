@@ -71,8 +71,6 @@ jobs:
           cargo build --release --locked --bin nl-mutate
           failed=()
           for f in tests/fixtures/*.ndjson; do
-            # Its forged Nat.add makes literal folding disagree with unfolding, by design.
-            [[ $f == */forged-nat-add.ndjson ]] && continue
             echo "== $f"
             ./target/release/nl-mutate --seed 1 --per-op 200 --out mutants "$f" || failed+=("$f")
           done
@@ -119,7 +117,6 @@ jobs:
           new=(--oracle "$(lean +"$LEAN_NEW" --print-prefix)/bin/leanchecker" --oracle-arg=--from-export)
           failed=()
           for f in tests/fixtures/*.ndjson; do
-            [[ $f == */forged-nat-add.ndjson ]] && continue
             # Each kernel reads one export format: 4.34.1 reads 3.1.0, leanchecker 3.2.0.
             if head -c 300 "$f" | grep -q '"format":{"version":"3.2.0"'; then oracle=("${new[@]}"); else oracle=("${old[@]}"); fi
             echo "== $f"
