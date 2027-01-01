@@ -260,142 +260,23 @@ fn invalid_inductive_expression_references_are_rejected() {
 
 #[test]
 fn imported_unicode_is_preserved_through_escaped_json_and_equality() {
-    use serde_json::{Value, json};
-    let mut entries: Vec<Value> = include_str!("fixtures/primitives.ndjson")
+    // Ends in a theorem that two literals are equal. The others need Lean's own `String`.
+    let mut lines: Vec<_> = include_str!("fixtures/string-bytes.ndjson")
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    let next = |key: &str| {
-        entries
-            .iter()
-            .filter_map(|v| v[key].as_u64())
-            .max()
-            .unwrap()
-            + 1
-    };
-    let name = next("in");
-    let level = next("il");
-    let mut expression = next("ie");
-    let eq = entries
-        .iter()
-        .find(|v| v["str"]["pre"] == 0 && v["str"]["str"] == "Eq")
-        .unwrap()["in"]
-        .as_u64()
-        .unwrap();
-    let refl = entries
-        .iter()
-        .find(|v| v["str"]["pre"] == eq && v["str"]["str"] == "refl")
-        .unwrap()["in"]
-        .as_u64()
-        .unwrap();
-    entries.push(json!({"in":name,"str":{"pre":0,"str":"String"}}));
-    entries.push(json!({"in":name+1,"str":{"pre":0,"str":"unicodeEquality"}}));
-    entries.push(json!({"il":level,"succ":0}));
-    fn add(entries: &mut Vec<Value>, next: &mut u64, mut entry: Value) -> u64 {
-        let id = *next;
-        *next += 1;
-        entry["ie"] = json!(id);
-        entries.push(entry);
-        id
-    }
-    let sort = add(&mut entries, &mut expression, json!({"sort":level}));
-    let string = add(
-        &mut entries,
-        &mut expression,
-        json!({"const":{"name":name,"us":[]}}),
-    );
-    // Note: we had to change this because a literal type must be an inductive whose constructor
-    // has a field. `String` was an axiom here.
-    let nat = entries
-        .iter()
-        .find(|v| v["str"]["pre"] == 0 && v["str"]["str"] == "Nat")
-        .unwrap()["in"]
-        .as_u64()
-        .unwrap();
-    let (mk, rec, u) = (name + 2, name + 3, name + 4);
-    entries.push(json!({"in":mk,"str":{"pre":name,"str":"mk"}}));
-    entries.push(json!({"in":rec,"str":{"pre":name,"str":"rec"}}));
-    entries.push(json!({"in":u,"str":{"pre":0,"str":"u"}}));
-    entries.push(json!({"il":level+1,"param":u}));
-    let mut e = |entry: Value| add(&mut entries, &mut expression, entry);
-    let pi = |ty: u64, body: u64| json!({"forallE":{"name":u,"type":ty,"body":body,"binderInfo":"default"}});
-    let lam =
-        |ty: u64, body: u64| json!({"lam":{"name":u,"type":ty,"body":body,"binderInfo":"default"}});
-    let app = |f: u64, arg: u64| json!({"app":{"fn":f,"arg":arg}});
-    let vars = [0, 1, 2].map(|i| e(json!({"bvar":i})));
-    let nat = e(json!({"const":{"name":nat,"us":[]}}));
-    let mk_ty = e(pi(nat, string));
-    let mk_const = e(json!({"const":{"name":mk,"us":[]}}));
-    let motive_sort = e(json!({"sort":level+1}));
-    let motive_ty = e(pi(string, motive_sort));
-    let made = e(app(mk_const, vars[0]));
-    let minor_body = e(app(vars[1], made));
-    let minor_ty = e(pi(nat, minor_body));
-    let rec_result = e(app(vars[2], vars[0]));
-    let rec_major = e(pi(string, rec_result));
-    let rec_minor = e(pi(minor_ty, rec_major));
-    let rec_ty = e(pi(motive_ty, rec_minor));
-    let rhs_body = e(app(vars[1], vars[0]));
-    let rhs_field = e(lam(nat, rhs_body));
-    let rhs_minor = e(lam(minor_ty, rhs_field));
-    let rhs = e(lam(motive_ty, rhs_minor));
-    entries.push(json!({"inductive":{
-        "types":[{"all":[name],"ctors":[mk],"isRec":false,"isReflexive":false,"isUnsafe":false,
-            "levelParams":[],"name":name,"numIndices":0,"numNested":0,"numParams":0,"type":sort}],
-        "ctors":[{"cidx":0,"induct":name,"isUnsafe":false,"levelParams":[],"name":mk,
-            "numFields":1,"numParams":0,"type":mk_ty}],
-        "recs":[{"all":[name],"isUnsafe":false,"k":false,"levelParams":[u],"name":rec,
-            "numIndices":0,"numMinors":1,"numMotives":1,"numParams":0,
-            "rules":[{"ctor":mk,"nfields":1,"rhs":rhs}],"type":rec_ty}],
-    }}));
-    // A nonempty literal needs `Char.ofNat`.
-    let (char, of_nat) = (name + 5, name + 6);
-    entries.push(json!({"in":char,"str":{"pre":0,"str":"Char"}}));
-    entries.push(json!({"in":of_nat,"str":{"pre":char,"str":"ofNat"}}));
-    let mut e = |entry: Value| add(&mut entries, &mut expression, entry);
-    let char_const = e(json!({"const":{"name":char,"us":[]}}));
-    let of_nat_ty = e(pi(nat, char_const));
-    for (name, ty) in [(char, sort), (of_nat, of_nat_ty)] {
-        entries.push(json!({"axiom":{"name":name,"levelParams":[],"type":ty,"isUnsafe":false}}));
-    }
-    let left = add(&mut entries, &mut expression, json!({"strVal":"Aé水🦀\0"}));
-    let right = add(&mut entries, &mut expression, json!({"strVal":"Aé水🦀\0"}));
-    let mut ty = add(
-        &mut entries,
-        &mut expression,
-        json!({"const":{"name":eq,"us":[level]}}),
-    );
-    for arg in [string, left, right] {
-        ty = add(
-            &mut entries,
-            &mut expression,
-            json!({"app":{"fn":ty,"arg":arg}}),
-        );
-    }
-    let mut value = add(
-        &mut entries,
-        &mut expression,
-        json!({"const":{"name":refl,"us":[level]}}),
-    );
-    for arg in [string, left] {
-        value = add(
-            &mut entries,
-            &mut expression,
-            json!({"app":{"fn":value,"arg":arg}}),
-        );
-    }
-    entries.push(
-        json!({"thm":{"name":name+1,"levelParams":[],"type":ty,"value":value,"all":[name+1]}}),
-    );
-    let input = entries
-        .iter()
-        .map(Value::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let literal = lines.pop().unwrap();
+    lines.retain(|l| !l.starts_with("{\"thm\""));
+    lines.push(literal);
+    let input = lines.join("\n");
+    let declarations = check(&input).unwrap().declarations;
+
     let raw = serde_json::to_string("Aé水🦀\0").unwrap();
+    let input = input.replace(r#""a\u00e9""#, &raw);
     let escaped = input.replacen(&raw, r#""\u0041\u00e9\u6c34\ud83e\udd80\u0000""#, 1);
-    assert_eq!(check(&escaped).unwrap().declarations, 41);
-    let corrupted = escaped.replacen(&raw, &serde_json::to_string("Ae水🦀\0").unwrap(), 1);
+    assert_ne!(input, escaped);
+    assert_eq!(check(&escaped).unwrap().declarations, declarations);
+    let (rest, last) = escaped.rsplit_once(&raw).unwrap();
+    let corrupted = format!("{rest}\"Ae水🦀\\u0000\"{last}");
     assert!(matches!(check(&corrupted), Err(ExportError::Invalid(_))));
 }
 

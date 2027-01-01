@@ -1,3 +1,5 @@
-reference: accepted
-fast: accepted
-value: accepted
+reference: rejected: line 1255: type mismatch:
+  expected: (((@["Eq"].{1} @["ByteArray"]) (proj ["String"] 0 "aé")) [97, 195, 169])
+  inferred: (((@["Eq"].{1} @["ByteArray"]) [97, 195, 169]) [97, 195, 169])
+fast: rejected: s.proj: declaration type mismatch
+value: rejected: s.proj: declaration type mismatch

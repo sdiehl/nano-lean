@@ -90,12 +90,13 @@ fn ordinary_name(dependency: &ExportDependency) -> Option<String> {
 
 /// Dependencies must precede the target in declaration order, and the conditional environment is never exposed.
 pub fn validate_export_dependencies(
+    distrusted: Rc<BTreeSet<String>>,
     dependencies: impl IntoIterator<Item = ExportDependency>,
     target: ExportDependency,
     kind: TargetKind,
     work: Rc<Cell<u64>>,
 ) -> Result<()> {
-    let mut env = Environment::new();
+    let mut env = Environment::distrusting(distrusted);
     env.export_work = Some(work);
     for dependency in dependencies {
         env.assume_dependency(dependency)?;
@@ -111,11 +112,23 @@ pub struct ExportSession {
 }
 
 impl ExportSession {
+    /// `distrusted` names the builtins that must unfold instead of reducing natively.
+    pub fn new(distrusted: Rc<BTreeSet<String>>) -> Self {
+        Self {
+            env: Environment::distrusting(distrusted),
+            ..Self::default()
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new(self.env.distrusted.clone());
+    }
+
     pub fn begin(&mut self, target: u32) {
         if self.known.len() > MAX_KNOWN_DEPENDENCIES
             || self.target.is_some_and(|previous| target <= previous)
         {
-            *self = Self::default();
+            self.reset();
         }
         self.target = Some(target);
     }
@@ -137,7 +150,7 @@ impl ExportSession {
         self.env.export_work = Some(work);
         let result = self.extend(dependencies, target, kind, index);
         if result.is_err() {
-            *self = Self::default();
+            self.reset();
         }
         result
     }

@@ -175,7 +175,7 @@ const NAT_OPS: [(&str, NatOp, usize); 15] = [
 ];
 
 impl NatOp {
-    pub(super) fn parse(name: &str) -> Option<(Self, usize)> {
+    fn parse(name: &str) -> Option<(Self, usize)> {
         let op = name.strip_prefix("Nat.").or_else(|| {
             name.strip_prefix("[\"Nat\",\"")
                 .and_then(|n| n.strip_suffix("\"]"))
@@ -266,8 +266,13 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Whether `String` wraps a `ByteArray`, as from Lean 4.38: its literals then stay atomic.
-    pub(super) fn string_over_bytes(&self) -> bool {
+    /// The native operation `name` reduces by, unless its definition is not that operation.
+    pub(super) fn native_op(&self, name: &str) -> Option<(NatOp, usize)> {
+        NatOp::parse(name).filter(|_| !self.env.distrusted.contains(name))
+    }
+
+    /// Whether `String` wraps a `ByteArray`, as from Lean 4.38.
+    fn string_over_bytes(&self) -> bool {
         let bytes = self.builtin_name(BYTE_ARRAY);
         let Some(info) = self.env.inductives.get(&self.builtin_name(STRING)) else {
             return false;
@@ -279,6 +284,11 @@ impl Checker<'_> {
             c.num_params == 0
                 && matches!(&c.ty, Expr::Pi(d, _) if matches!(&**d, Expr::Const(n, _) if *n == bytes))
         })
+    }
+
+    /// Whether a `String` literal is its UTF-8 bytes outright, not whatever `String.ofList` builds.
+    fn string_is_utf8(&self) -> bool {
+        !self.env.distrusted.contains(&self.builtin_name(STRING)) && self.string_over_bytes()
     }
 
     /// The type of a string or byte array literal, once the constants that build it are declared.
@@ -300,9 +310,9 @@ impl Checker<'_> {
         Ok(ty)
     }
 
-    /// `String.ofList [Char.ofNat c, ...]`, unless `String` wraps bytes and Lean never expands it.
+    /// `String.ofList [Char.ofNat c, ...]`, unless the literal is its bytes and Lean never expands it.
     pub(super) fn string_constructor(&mut self, s: &str) -> Result<Option<Expr>> {
-        if self.string_over_bytes() {
+        if self.string_is_utf8() {
             return Ok(None);
         }
         let char_ty = self.builtin(CHAR, vec![]);
@@ -348,8 +358,9 @@ impl Checker<'_> {
         let Expr::Const(name, levels) = head else {
             return Ok(None);
         };
-        let Some((op, _)) =
-            NatOp::parse(name).filter(|&(_, arity)| levels.is_empty() && arity == args.len())
+        let Some((op, _)) = self
+            .native_op(name)
+            .filter(|&(_, arity)| levels.is_empty() && arity == args.len())
         else {
             return Ok(None);
         };

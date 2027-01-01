@@ -10,6 +10,7 @@ mod native_inductive;
 pub use inductive::Adapter;
 #[cfg(feature = "vstats")]
 pub use inductive::BLOCKS;
+pub(crate) use inductive::distrusted;
 mod quot;
 #[cfg(test)]
 mod tests;

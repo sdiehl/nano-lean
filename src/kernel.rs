@@ -63,12 +63,20 @@ pub struct Environment {
     constructors: HashMap<String, Rc<Constructor>>,
     recursors: HashMap<String, Rc<Recursor>>,
     quotients: BTreeSet<String>,
+    /// Builtins that unfold instead of reducing natively.
+    distrusted: Rc<BTreeSet<String>>,
     export_work: Option<Rc<Cell<u64>>>,
 }
 
 impl Environment {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub(crate) fn distrusting(distrusted: Rc<BTreeSet<String>>) -> Self {
+        Self {
+            distrusted,
+            ..Self::default()
+        }
     }
     pub fn axiom(&mut self, name: impl Into<String>, ty: Expr) -> Result<()> {
         self.declare(name.into(), Vec::new(), ty, None, true)

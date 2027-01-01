@@ -221,13 +221,21 @@ fn forged_builtins_are_rejected() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/forged");
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        for core in [None, Some("--term-core")] {
-            let output = Command::new(env!("CARGO_BIN_EXE_nl-fast"))
-                .args(core)
-                .arg(&path)
-                .output()
-                .unwrap();
-            assert_eq!(output.status.code(), Some(1), "{path:?} {output:?}");
+        let runs: [(&str, &[&str]); 6] = [
+            (env!("CARGO_BIN_EXE_nl-fast"), &[]),
+            (env!("CARGO_BIN_EXE_nl-fast"), &["--term-core"]),
+            (env!("CARGO_BIN_EXE_nl-fast"), &["--fallback"]),
+            (env!("CARGO_BIN_EXE_nl-ref"), &["--export"]),
+            (env!("CARGO_BIN_EXE_nl-ref"), &["--export-stream"]),
+            (env!("CARGO_BIN_EXE_nl-ref"), &["--export-parallel", "2"]),
+        ];
+        for (bin, flags) in runs {
+            let output = Command::new(bin).args(flags).arg(&path).output().unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{path:?} {flags:?} {output:?}"
+            );
         }
     }
 }

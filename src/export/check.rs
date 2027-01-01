@@ -463,12 +463,13 @@ impl Loader<'_> {
 
 pub(super) fn run(
     mut reader: impl BufRead,
+    env: Environment,
     counts: Option<Vec<u32>>,
     plan: &mut CheckPlan,
 ) -> Result<ExportReport> {
     let mut loader = Loader {
         tables: Tables::new(),
-        env: Environment::new(),
+        env,
         plan,
         counts,
         declarations: 0,

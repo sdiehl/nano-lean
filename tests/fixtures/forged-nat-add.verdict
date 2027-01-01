@@ -1,3 +1,5 @@
-reference: accepted
-fast: accepted
-value: accepted
+reference: rejected: line 402: type mismatch:
+  expected: (((@["Eq"].{1} @["Nat"]) (((@["OfNat","ofNat"].{0} @["Nat"]) 4) (@["instOfNatNat"] 4))) (((@["OfNat","ofNat"].{0} @["Nat"]) 0) (@["instOfNatNat"] 0)))
+  inferred: (((@["Eq"].{1} @["Nat"]) ((@["Nat","add"] 2) 2)) (((@["OfNat","ofNat"].{0} @["Nat"]) 0) (@["instOfNatNat"] 0)))
+fast: rejected: contra: application type mismatch
+value: rejected: contra: application type mismatch

@@ -4,7 +4,7 @@ use crate::export::check_export;
 use crate::import;
 use crate::resource::on_stack;
 use crate::term::{arena::Arena, outcome::Failure};
-use crate::value_checker::Session;
+use crate::value_checker::{Session, distrust};
 use std::fmt;
 
 const STACK_BYTES: usize = 256 << 20;
@@ -111,6 +111,7 @@ fn walk(
             return;
         }
     };
+    distrust(&store);
     let mut session = Session::new(&store);
     let mut adapter = Adapter::new(&store);
     for idx in 0..store.declars.len() as u32 {

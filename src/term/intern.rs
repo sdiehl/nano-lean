@@ -334,6 +334,13 @@ macro_rules! names {
                 names
             }
 
+            /// The builtins `distrust` found not to be the ones computed natively.
+            pub(crate) fn distrusted(&self) -> impl Iterator<Item = NamePtr<'a>> {
+                let prims = [$($(self.$field.filter(|n| n.red() != Some(NatRed::$red)),)?)*];
+                let string = self.string.filter(|s| s.expands_text());
+                prims.into_iter().chain([string]).flatten()
+            }
+
             pub fn all(&self) -> Vec<(&'static str, Option<NamePtr<'a>>)> {
                 vec![$(($path, self.$field),)*]
             }

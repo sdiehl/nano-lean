@@ -2,19 +2,26 @@ mod check;
 mod json;
 mod prepass;
 
+use crate::Environment;
+use crate::checker::distrusted;
 pub use crate::error::ExportError;
 use crate::error::{Result, invalid};
+use crate::import::import_reader;
 use crate::resource::on_stack;
 use crate::schema::{META, Ref};
+use crate::term::arena::Arena;
+use crate::value_checker::distrust;
 use prepass::count_uses;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     fmt,
     fs::File,
-    io::{BufRead, BufReader, Seek},
+    io::{BufRead, BufReader, Cursor, Read, Seek},
     path::Path,
+    rc::Rc,
 };
 
 use crate::schema::FLAGS_VERSION;
@@ -169,10 +176,21 @@ struct CheckPlan {
     digest: Sha256,
 }
 
-pub fn check_export(reader: impl BufRead + Send) -> Result<ExportReport> {
+/// The builtins `export` does not define as Lean does, which must not reduce natively.
+fn forged(export: impl Read + Send) -> Result<Rc<BTreeSet<String>>> {
+    let arena = Arena::new();
+    let store = import_reader(&arena, export, 0)?;
+    distrust(&store);
+    Ok(distrusted(&store))
+}
+
+/// Holds the whole export, since a builtin is judged before anything that uses it is checked.
+pub fn check_export(mut reader: impl BufRead + Send) -> Result<ExportReport> {
     #[cfg(feature = "profile")]
     let _profile = crate::profile::export();
-    check_with_counts(reader, None)
+    let mut export = Vec::new();
+    reader.read_to_end(&mut export)?;
+    check_with_counts(Cursor::new(export), None)
 }
 
 fn open_counted(path: impl AsRef<Path>) -> Result<(BufReader<File>, Option<Vec<u32>>)> {
@@ -204,7 +222,7 @@ pub fn check_export_file_shard(
         shard: Some((shard, workers)),
         ..Default::default()
     };
-    let report = on_stack(STACK_BYTES, || check::run(reader, counts, &mut plan))?;
+    let report = check_planned(reader, counts, &mut plan)?;
     Ok(ShardReport {
         shard,
         workers,
@@ -216,18 +234,30 @@ pub fn check_export_file_shard(
 }
 
 fn check_with_counts(
-    reader: impl BufRead + Send,
+    reader: impl BufRead + Seek + Send,
     counts: Option<Vec<u32>>,
 ) -> Result<ExportReport> {
+    check_planned(reader, counts, &mut CheckPlan::default())
+}
+
+fn check_planned(
+    mut reader: impl BufRead + Seek + Send,
+    counts: Option<Vec<u32>>,
+    plan: &mut CheckPlan,
+) -> Result<ExportReport> {
     on_stack(STACK_BYTES, || {
-        check::run(reader, counts, &mut CheckPlan::default())
+        let forged = forged(&mut reader);
+        reader.rewind()?;
+        let env = Environment::distrusting(forged.as_ref().cloned().unwrap_or_default());
+        let report = check::run(reader, env, counts, plan)?;
+        // Without a verdict on its builtins, an export may be rejected but never accepted.
+        forged.map(|_| report)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     #[test]
     fn projection_prepass_counts_only_the_structure_expression() {

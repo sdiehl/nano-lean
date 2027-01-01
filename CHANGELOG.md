@@ -14,6 +14,8 @@
 - Pin well-founded `Nat` primitives by digest.
 - Expand strings unless `String` is Lean's.
 - Require builtins before string, byte literals.
+- Unfold distrusted primitives in reference fallback.
+- Unfold distrusted primitives in `nl-ref`.
 
 ## 0.5.3 (2026-12-23)
 

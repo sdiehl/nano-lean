@@ -1,6 +1,6 @@
 use super::{Closure, Evaluator, Instance, Thunk, Value, inductive};
 use crate::kernel::prelude::*;
-use crate::kernel::{primitive::NatOp, quotient::Eliminator};
+use crate::kernel::quotient::Eliminator;
 use crate::term::names::{BYTE_ARRAY, NAT_ZERO, QUOT_MK, QUOT_MK_ARITY, STRING};
 use std::mem::take;
 
@@ -197,7 +197,7 @@ impl Evaluator<'_, '_> {
                     };
                     let d = &instance.declaration;
                     let subst = &instance.substitution;
-                    let arity = NatOp::parse(name).map(|(_, arity)| arity);
+                    let arity = self.tc.native_op(name).map(|(_, arity)| arity);
                     if levels.is_empty() && arity == Some(pending.len()) {
                         let mut args = Vec::new();
                         for arg in pending.iter().rev() {

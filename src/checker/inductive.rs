@@ -35,12 +35,18 @@ pub struct Adapter<'a> {
     convert: Convert<'a>,
 }
 
+/// The builtins `distrust` found wanting in `store`, as the reference kernel names them.
+pub(crate) fn distrusted<'a>(store: &Store<'a>) -> Rc<BTreeSet<String>> {
+    Convert::new().distrusted(store)
+}
+
 impl<'a> Adapter<'a> {
     pub fn new(store: &'a Store<'a>) -> Self {
+        let mut convert = Convert::new();
         Self {
             store,
-            session: ExportSession::default(),
-            convert: Convert::new(),
+            session: ExportSession::new(convert.distrusted(store)),
+            convert,
         }
     }
 }
@@ -135,7 +141,7 @@ impl<'t, 'a: 't> Tc<'t, 'a> {
             .declaration(store, d, true)
             .map_err(|f| self.failed(f))?;
         let result = with_work(&mut self.steps_left, |work| {
-            validate_export_dependencies(prefix, target, kind, work)
+            validate_export_dependencies(convert.distrusted(store), prefix, target, kind, work)
         });
         accept(result).map_err(|f| self.failed(f))
     }
@@ -315,6 +321,11 @@ impl<'a> Convert<'a> {
             expressions: FxHashMap::default(),
             floor: stack_floor(),
         }
+    }
+
+    fn distrusted(&mut self, store: &Store<'a>) -> Rc<BTreeSet<String>> {
+        let names = store.names.distrusted().map(|n| self.name(n));
+        Rc::new(names.collect())
     }
 
     fn declaration(
